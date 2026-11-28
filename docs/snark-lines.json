@@ -1,18 +1,101 @@
 {
-  "_note": "Steve's commentary. Shown after a save, never during a form, about 2 to 3 a week per device, and only if Settings has Steve's commentary on. 'event' says when a line can appear: purchase (new item saved), price_drop, sale, repair (send for repair or mark repaired), any (any of these). Edit freely; no code changes needed.",
+  "_note": "Steve's commentary. Shown after a save, never during a form, about 2 to 3 a week per device, and only if Settings has Steve's commentary on. 'event' says when a line can appear: purchase (new item saved), price_drop, sale, repair (send for repair or mark repaired), move (any move), storage (move to a storage unit; move lines can show too), any (any of these). Edit freely; no code changes needed.",
   "lines": [
-    {"event": "any", "text": "Steve thinks you paid way too much for this."},
-    {"event": "any", "text": "Steve thinks this would make a good doorstop."},
-    {"event": "any", "text": "Steve questions your sanity."},
-    {"event": "purchase", "text": "Dust is partly dead human skin, you know. Just saying."},
-    {"event": "purchase", "text": "I know this is already built, but IKEA has some great products you might want to look into."},
-    {"event": "purchase", "text": "There's a lot of old gum on the benches in the New York subway. Do you want to start selling that?"},
-    {"event": "any", "text": "People retire. Shouldn't you consider this for objects?"},
-    {"event": "purchase", "text": "I'm surprised you'd pay this much for something obviously useless."},
-    {"event": "purchase", "text": "Are you sure about this? Maybe we should reconsider your driver's license."},
-    {"event": "purchase", "text": "While there might be a path to fame and fortune, buying this item might be the road to pain and suffering. Maybe reconsider this purchase."},
-    {"event": "purchase", "text": "Instead of buying this old crap, maybe a little thought on keeping your grandchildren clothed and educated."},
-    {"event": "repair", "text": "You know you're going to have to repair this anyway. We're actually tracking these costs. Why don't you buy something that isn't broken down and busted?"},
-    {"event": "purchase", "text": "I know they say fashion comes back in style, but if it was never fashionable to begin with, is this really a reasonable purchase?"}
+    {
+      "event": "any",
+      "text": "Steve thinks you paid way too much for this."
+    },
+    {
+      "event": "any",
+      "text": "Steve thinks this would make a good doorstop."
+    },
+    {
+      "event": "any",
+      "text": "Steve questions your sanity."
+    },
+    {
+      "event": "purchase",
+      "text": "Dust is partly dead human skin, you know. Just saying."
+    },
+    {
+      "event": "purchase",
+      "text": "I know this is already built, but IKEA has some great products you might want to look into."
+    },
+    {
+      "event": "purchase",
+      "text": "There's a lot of old gum on the benches in the New York subway. Do you want to start selling that?"
+    },
+    {
+      "event": "any",
+      "text": "People retire. Shouldn't you consider this for objects?"
+    },
+    {
+      "event": "purchase",
+      "text": "I'm surprised you'd pay this much for something obviously useless."
+    },
+    {
+      "event": "purchase",
+      "text": "Are you sure about this? Maybe we should reconsider your driver's license."
+    },
+    {
+      "event": "purchase",
+      "text": "While there might be a path to fame and fortune, buying this item might be the road to pain and suffering. Maybe reconsider this purchase."
+    },
+    {
+      "event": "purchase",
+      "text": "Instead of buying this old crap, maybe a little thought on keeping your grandchildren clothed and educated."
+    },
+    {
+      "event": "repair",
+      "text": "You know you're going to have to repair this anyway. We're actually tracking these costs. Why don't you buy something that isn't broken down and busted?"
+    },
+    {
+      "event": "purchase",
+      "text": "I know they say fashion comes back in style, but if it was never fashionable to begin with, is this really a reasonable purchase?"
+    },
+    {
+      "event": "purchase",
+      "text": "If you're buying something like this, we're buying you a steam engine car."
+    },
+    {
+      "event": "purchase",
+      "text": "If you'd consider an item like this, we're considering leeches and bloodletting for your next doctor's visit."
+    },
+    {
+      "event": "move",
+      "text": "Just putting this old crap somewhere else doesn't make it any more valuable."
+    },
+    {
+      "event": "storage",
+      "text": "Yes, the scent of mothballs will definitely make this more sellable."
+    },
+    {
+      "event": "storage",
+      "text": "You know, Hannibal Lecter had a storage unit too."
+    },
+    {
+      "event": "storage",
+      "text": "We'll put this right next to the dead bodies and the other skeletons in your closet."
+    },
+    {
+      "event": "purchase",
+      "text": "Can this be used as a weapon? Boone wants to know."
+    },
+    {
+      "event": "purchase",
+      "text": "This purchase has raised a red alert. Jack, Boone and Cole have determined there is limited cat influence in this purchase and request reevaluation."
+    },
+    {
+      "event": "purchase",
+      "text": "This item does not appear that old. It appears to have been made around the time of the talkies, which was obviously during your adolescence. Should you reconsider?"
+    },
+    {
+      "event": "purchase",
+      "text": "Your landscaper could rebuild this for about 30 bucks. Are you sure?"
+    },
+    {
+      "event": "purchase",
+      "text": "Rust doesn't actually cause lockjaw. The dirt on this thing might, though."
+    }
   ]
 }

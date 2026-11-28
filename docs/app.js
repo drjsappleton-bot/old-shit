@@ -60,7 +60,7 @@ function snark(event, force = false) {
   let shown = []; try { shown = JSON.parse(localStorage.getItem('snarkShown') || '[]'); } catch {}
   const now = Date.now(), week = shown.filter(t => now - t < 7 * 864e5);
   if (!force && (week.length >= 3 || week.some(t => now - t < 864e5) || Math.random() > 0.25)) return;
-  const pool = SNARK.filter(l => l.event === event || l.event === 'any');
+  const pool = SNARK.filter(l => l.event === event || l.event === 'any' || (event === 'storage' && l.event === 'move'));
   if (!pool.length) return;
   setTimeout(() => toast(pool[Math.floor(Math.random() * pool.length)].text, true), 900);
   try { localStorage.setItem('snarkShown', JSON.stringify([...week, now])); } catch {}
@@ -351,7 +351,7 @@ const after = {
     const i = itemById(S.item);
     const doMove = async to => { if (to === i.location) return go('item');
       await must(sb.from('moves').insert({ item_id: i.id, from_location: i.location, to_location: to, moved_on: val('mvd') || today() }));
-      await must(sb.from('items').update({ location: to }).eq('id', i.id)); await refreshItem(i.id); toast('Moved to ' + to + '.'); go('item'); };
+      await must(sb.from('items').update({ location: to }).eq('id', i.id)); await refreshItem(i.id); toast('Moved to ' + to + '.'); if (to !== STEVES) snark(/^storage/i.test(to) ? 'storage' : 'move'); go('item'); };
     document.querySelectorAll('[data-mv]').forEach(b => b.onclick = busy(async () => {
       const to = b.dataset.mv;
       if (to === STEVES && !(await stevesWarning())) return;
