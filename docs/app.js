@@ -75,7 +75,7 @@ async function loadAll() {
     must(sb.from('places').select('*').order('sort')),
     fetchAll('items'),
     must(sb.from('photos').select('id,item_id,path,sort').not('item_id', 'is', null).order('sort')),
-    must(sb.from('members').select('role').eq('user_id', (await sb.auth.getUser()).data.user.id))
+    must(sb.from('members').select('role').eq('user_id', S.session.user.id))
   ]);
   Object.assign(S, { settings, categories, places, items });
   S.role = me[0]?.role || null;
@@ -695,11 +695,14 @@ let qTimer;
 document.addEventListener('input', e => { if (e.target.id === 'q') { S.q = e.target.value; clearTimeout(qTimer); qTimer = setTimeout(() => { S.focusSearch = true; render(); }, 120); } });
 
 // ---------- start ----------
-sb.auth.onAuthStateChange(async (_ev, session) => {
+// Supabase holds a lock while this callback runs, so any Supabase call made
+// inside it waits forever (stuck on "Loading…"). Do the work just after.
+sb.auth.onAuthStateChange((_ev, session) => { setTimeout(() => onSession(session), 0); });
+async function onSession(session) {
   const was = !!S.session; S.session = session;
   if (!session) { S.items = []; return go('login'); }
   if (was) return;
   try { await loadAll(); } catch (e) { $main.innerHTML = `<h1>Old Shit</h1><p class="err">Could not load: ${esc(e.message)}</p><p class="rs">If this is a new login, it may not have been added as a member yet.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut(); return; }
   if (!S.role) { $main.innerHTML = `<h1>Not set up yet</h1><p class="rs">This login works but has not been added to the app. Ask Steve.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut(); return; }
   go('find');
-});
+}
