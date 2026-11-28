@@ -263,6 +263,7 @@ const V = {
     <h2>Booth</h2><div class="field"><label for="s-rent">Monthly booth rent $</label><input id="s-rent" inputmode="decimal" value="${num(s.monthly_rent)}"></div>
     <h2>Backups</h2><div class="field"><label for="s-fq">Email a backup</label><select id="s-fq">${[['weekly', 'Weekly'], ['biweekly', 'Every 2 weeks'], ['monthly', 'Monthly'], ['off', 'Off']].map(([v, t]) => `<option value="${v}" ${s.backup_frequency === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
     <h2>Steve</h2><label class="chk" style="grid-template-columns:minmax(0,1fr) auto"><span>Steve’s commentary<br><span class="rs">${s.snark_enabled ? 'On. He has opinions.' : 'Off. Steve has been silenced.'}</span></span><input type="checkbox" id="s-sn" ${s.snark_enabled ? 'checked' : ''}></label>
+    <h2>Help</h2><label class="chk" style="grid-template-columns:minmax(0,1fr) auto"><span>Show how-to tips<br><span class="rs">Step-by-step help on screens like the check stub.</span></span><input type="checkbox" id="s-tips" ${s.show_tips ? 'checked' : ''}></label>
     <button class="btn" id="saveSettings">Save settings</button>
     <div class="rs" style="margin-top:8px">Changes apply to new items and sales. Saved sales keep the fee they were saved with.</div>
     <h2>Places</h2>${list('place')}<h2>Repairers</h2>${list('repairer')}<div class="rs">Untick to hide one from the lists. Nothing is deleted.</div>
@@ -421,7 +422,8 @@ const after = {
   records() { document.getElementById('dlExcel').onclick = busy(downloadExcel); },
   settings() {
     document.getElementById('saveSettings').onclick = busy(async () => {
-      S.settings = await must(sb.from('settings').update({ default_markup_pct: num(val('s-mk')), nb_fee_pct: num(val('s-nb')), monthly_rent: num(val('s-rent')), backup_frequency: val('s-fq'), snark_enabled: document.getElementById('s-sn').checked }).eq('id', 1).select().single());
+      S.settings = await must(sb.from('settings').update({ default_markup_pct: num(val('s-mk')), nb_fee_pct: num(val('s-nb')), monthly_rent: num(val('s-rent')), backup_frequency: val('s-fq'), snark_enabled: document.getElementById('s-sn').checked, show_tips: document.getElementById('s-tips').checked }).eq('id', 1).select().single());
+      if (S.settings.show_tips) Object.keys(localStorage).filter(k => k.startsWith('tip-')).forEach(k => localStorage.removeItem(k));
       toast('Settings saved.'); render();
     });
     document.querySelectorAll('[data-active]').forEach(c => c.onchange = busy(async () => { const row = await must(sb.from('places').update({ active: c.checked }).eq('id', c.dataset.active).select().single()); S.places = S.places.map(p => p.id === row.id ? row : p); }));
@@ -461,14 +463,34 @@ function stubPlan() {
     return { k, line: l, item, sale, state };
   });
 }
+// How-to tips: shown until she turns them off (synced through settings).
+// "Hide this tip" hides one tip on this device only.
+function tip(key, html) {
+  if (!S.settings?.show_tips || localStorage.getItem('tip-' + key)) return '';
+  return `<div class="tip"><div class="lbl">How this works</div>${html}<div class="btns"><button class="btn alt sm" data-tiphide="${key}">Hide this tip</button><button class="btn alt sm" data-tipsoff>I’ve got the hang of it</button></div></div>`;
+}
+function wireTips() {
+  document.querySelectorAll('[data-tiphide]').forEach(b => b.onclick = () => { localStorage.setItem('tip-' + b.dataset.tiphide, '1'); render(); });
+  document.querySelectorAll('[data-tipsoff]').forEach(b => b.onclick = busy(async () => {
+    S.settings = await must(sb.from('settings').update({ show_tips: false }).eq('id', 1).select().single());
+    toast('Tips are off. Turn them back on in Settings any time.'); render();
+  }));
+}
 function stubHtml() {
   const st = S.stub;
-  const intro = `<div class="sum"><div class="lbl">Read the check stub</div>
-    <ol class="rs" style="margin:6px 0 0 18px;padding:0"><li>Take a photo of the stub.</li><li>In Photos, touch and hold the words, tap <b>Select All</b>, then <b>Copy</b>.</li><li>Paste it in the box below and tap <b>Read it</b>.</li></ol></div>
-    <div class="field"><label for="stubPh">Photo of the stub (kept with the check)</label><input id="stubPh" type="file" accept="image/*"></div>
-    ${st?.photoName ? `<p class="rs">Photo ready: ${esc(st.photoName)}</p>` : ''}
+  const photo = st?.photoUrl ? `<img class="stubimg" src="${st.photoUrl}" alt="Photo of the check stub">` : '';
+  const intro = `${st?.parsed ? '' : tip('stub', `<ol><li>Tap <b>Take a photo of the stub</b>. Lay it flat in good light and fill the screen with it.</li>
+      <li>When the photo appears, press and hold on the words, tap <b>Select All</b>, then <b>Copy</b>.</li>
+      <li>Tap <b>Paste the stub</b>, then tap the little <b>Paste</b> bubble your phone shows.</li>
+      <li>Look over the list. Green ticks mean the numbers add up. Then tap <b>Close out</b>.</li></ol>
+      <p class="rs">If the words won’t select in here, open the photo in the Photos app, copy the words there, and come back to tap Paste the stub.</p>`)}
+    <label class="btn ${st?.photoUrl ? 'alt' : ''}" for="stubPh">${st?.photoUrl ? 'Retake the photo' : 'Take a photo of the stub'}</label>
+    <input id="stubPh" type="file" accept="image/*" capture="environment" hidden>
+    ${photo}${photo ? '<p class="rs">Press and hold on the words above, tap Select All, then Copy.</p>' : ''}
+    <button class="btn ${st?.photoUrl && !st?.parsed ? '' : 'alt'}" id="pasteStub">Paste the stub</button>
+    <details${st?.text && !st?.parsed ? ' open' : ''}><summary class="rs">Paste didn’t work? Paste it in a box instead</summary>
     <div class="field"><label for="stubTx">Pasted text</label><textarea id="stubTx" rows="6" placeholder="Paste here">${esc(st?.text || '')}</textarea></div>
-    <button class="btn alt" id="readStub">Read it</button>`;
+    <button class="btn alt" id="readStub">Read it</button></details>`;
   if (!st?.parsed) return intro;
   const p = st.parsed, plan = stubPlan();
   const onHand = S.items.filter(i => i.status !== 'sold_paid').sort((a, b) => String(a.tag_no).localeCompare(String(b.tag_no), undefined, { numeric: true }));
@@ -487,27 +509,38 @@ function stubHtml() {
       <div class="rs">${say(r)}</div>${r.state === 'skip' || r.state === 'paid' || st.pick[r.k] !== undefined ? pickBox(r) : ''}</div>`;
   }).join('');
   const used = plan.filter(r => r.state === 'match' || r.state === 'new');
+  const allGood = p.totalOk && p.lines.every(l => l.kind !== 'comm' || l.ok) && used.length === plan.length;
   return intro + `<h2>What the stub says</h2>
     <div class="two"><div class="field"><label for="cn">Check number</label><input id="cn" value="${esc(st.checkNo ?? p.checkNo ?? '')}"></div><div class="field"><label for="cd2">Check date</label><input id="cd2" type="date" value="${esc(st.date ?? p.date ?? today())}"></div></div>
     ${rows}
     <div class="sum"><dl class="kv"><dt>Lines add up to</dt><dd>${money(p.sum)}</dd><dt class="total">Stub total</dt><dd class="total ${p.totalOk ? 'pos' : 'neg'}">${p.total == null ? 'not found' : money(p.total)} ${p.totalOk ? '✓' : '✗'}</dd></dl>
     ${p.warnings.map(w => `<p class="rs neg">${esc(w)}</p>`).join('')}
     <p class="rs">${used.length} of ${plan.length} lines will be marked paid. No card charge comes off this stub, so card charges are set to $0.</p></div>
+    ${allGood ? '<div class="sum"><b class="pos">Everything matches the stub.</b> <span class="rs">Tap Close out and you’re done.</span></div>' : '<div class="sum"><b class="neg">Something needs a look.</b> <span class="rs">Check the lines marked above before closing out.</span></div>'}
     <button class="btn" id="closeStub">Close out check${st.checkNo ?? p.checkNo ? ' #' + esc(st.checkNo ?? p.checkNo) : ''}</button>
     <button class="btn alt" id="clearStub">Start over</button>`;
 }
 function wireStub() {
+  wireTips();
   const keep = () => { if (S.stub) { const n = document.getElementById('cn'), d = document.getElementById('cd2'); if (n) S.stub.checkNo = n.value; if (d) S.stub.date = d.value; } };
-  document.getElementById('stubPh').onchange = e => { const f = e.target.files[0]; if (!f) return; keep(); S.stub ||= { pick: {} }; S.stub.photo = f; S.stub.photoName = f.name; S.stub.text = val('stubTx'); render(); };
-  document.getElementById('readStub').onclick = busy(async () => {
-    const text = val('stubTx'); if (!text.trim()) return toast('Paste the stub text first.');
+  const read = async text => {
+    if (!text.trim()) return toast('Nothing was copied yet. Press and hold the words on the photo, tap Select All, then Copy.');
     const { parseStub } = await import('./stub.js');
     const parsed = parseStub(text);
-    if (!parsed.lines.some(l => l.kind === 'sale')) return toast('I couldn’t find any KC lines in that text. Try copying again.');
+    if (!parsed.lines.some(l => l.kind === 'sale')) { S.stub = { ...(S.stub || {}), text, parsed: null }; render(); return toast('That text has no KC lines in it. Copy the stub again.'); }
     S.stub = { ...(S.stub || {}), text, parsed, pick: {}, checkNo: undefined, date: undefined }; render();
+  };
+  document.getElementById('stubPh').onchange = e => { const f = e.target.files[0]; if (!f) return; keep(); S.stub ||= { pick: {} }; if (S.stub.photoUrl) URL.revokeObjectURL(S.stub.photoUrl); S.stub.photo = f; S.stub.photoUrl = URL.createObjectURL(f); render(); };
+  document.getElementById('pasteStub').onclick = busy(async () => {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch { const d = document.querySelector('details'); if (d) d.open = true; return toast('Your device didn’t allow the paste. Paste into the box instead.'); }
+    await read(text);
   });
+  const tx = document.getElementById('stubTx');
+  tx.onpaste = () => setTimeout(() => read(tx.value), 0);
+  document.getElementById('readStub').onclick = busy(() => read(tx.value));
   document.querySelectorAll('[data-pick]').forEach(c => c.onchange = () => { keep(); S.stub.pick[c.dataset.pick] = c.value; render(); });
-  const clr = document.getElementById('clearStub'); if (clr) clr.onclick = () => { S.stub = null; render(); };
+  const clr = document.getElementById('clearStub'); if (clr) clr.onclick = () => { if (S.stub?.photoUrl) URL.revokeObjectURL(S.stub.photoUrl); S.stub = null; render(); };
   const cl = document.getElementById('closeStub'); if (!cl) return;
   cl.onclick = busy(async () => {
     keep();
