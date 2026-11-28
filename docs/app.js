@@ -28,7 +28,7 @@ const ICONS = {
 const TABS = [['find', 'Find'], ['add', 'Add'], ['checks', 'Checks'], ['expenses', 'Expenses'], ['records', 'Records'], ['settings', 'Settings']];
 
 // ---------- state ----------
-const S = { view: 'find', q: '', filter: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} } };
+const S = { view: 'find', q: '', filter: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null };
 
 const prefixOf = tag => {
   const t = String(tag || '').toUpperCase().trim();
@@ -226,12 +226,13 @@ const V = {
     ]);
     S.sales = sales; S.checks = checks;
     for (const s of sales) S.check.fees[s.id] ||= { nb: num(s.nb_fee_pct), cc: num(s.card_fee) };
-    return `<h1>Nick Brock check</h1><button class="btn alt" disabled>Scan statement (coming later)</button>
+    return `<h1>Nick Brock check</h1>${stubHtml()}
+    <div ${S.stub?.parsed ? 'hidden' : ''}><h2>Or close it out by hand</h2>
     <div class="two"><div class="field"><label for="ca">Check amount $</label><input id="ca" inputmode="decimal" value="${esc(S.check.amount ?? '')}"></div><div class="field"><label for="cd">Date</label><input id="cd" type="date" value="${S.check.date || today()}"></div></div>
     <h2>Sales waiting on payment</h2>${sales.length ? sales.map(s => { const i = itemById(s.item_id) || {}; const f = S.check.fees[s.id]; return `<div class="sum"><label class="chk"><input type="checkbox" data-tick="${s.id}" ${S.check.ticked[s.id] ? 'checked' : ''}><span>${esc(i.tag_no)} · ${esc(i.title)}<br><span class="rs">Sold ${money(s.sale_price)} on ${esc(fmtDate(s.sale_date))}${s.buyer ? ' to ' + esc(s.buyer) : ''}</span></span><b data-net="${s.id}"></b></label>
       <div class="two"><div class="field"><label for="nb-${s.id}">NB fee %</label><input id="nb-${s.id}" data-nb="${s.id}" inputmode="decimal" value="${f.nb}"></div><div class="field"><label for="cc-${s.id}">CC charge $</label><input id="cc-${s.id}" data-cc="${s.id}" inputmode="decimal" value="${f.cc}"></div></div></div>`; }).join('') : '<p class="empty">No sales are waiting on payment.</p>'}
-    <div class="sum" id="checkSum"></div><button class="btn" id="closeCheck">Close out this check</button>
-    ${checks.length ? `<h2>Past checks</h2>${checks.map(c => `<div class="line"><span>${esc(fmtDate(c.check_date))}</span><b>${money(c.amount)}</b></div>`).join('')}` : ''}`;
+    <div class="sum" id="checkSum"></div><button class="btn" id="closeCheck">Close out this check</button></div>
+    ${checks.length ? `<h2>Past checks</h2>${checks.map(c => `<div class="line"><span>${c.check_no ? '#' + esc(c.check_no) + ' · ' : ''}${esc(fmtDate(c.check_date))}</span><b>${money(c.amount)}</b></div>`).join('')}` : ''}`;
   },
   async expenses() {
     const y = new Date().getFullYear();
@@ -388,6 +389,7 @@ const after = {
     const td = document.getElementById('tagDone'); if (td) td.onclick = busy(async () => { await must(sb.from('items').update({ needs_tag: false }).eq('id', i.id)); await refreshItem(i.id); render(); });
   },
   checks() {
+    wireStub();
     const upd = () => {
       let sum = 0;
       for (const s of S.sales) { const f = S.check.fees[s.id]; const net = num(s.sale_price) - Math.round(num(s.sale_price) * f.nb) / 100 - f.cc - num(s.extra_comm);
@@ -442,6 +444,89 @@ const after = {
     });
   }
 };
+
+// ---------- check stub (Live Text paste) ----------
+// Lines on the stub become sales: an unpaid sale on that tag is updated to
+// the stub price, otherwise a new sale is recorded. Nothing saves until she
+// presses Close out.
+function stubPlan() {
+  const st = S.stub; if (!st?.parsed) return [];
+  const byTag = new Map(S.items.map(i => [String(i.tag_no).toUpperCase(), i]));
+  return st.parsed.lines.filter(l => l.kind === 'sale').map((l, k) => {
+    const pick = st.pick[k];
+    const item = pick === '' ? null : pick ? itemById(pick) : (l.tag && byTag.get(l.tag));
+    const sale = item && S.sales.find(x => x.item_id === item.id);
+    let state = 'skip';
+    if (item) state = sale ? 'match' : (item.status === 'sold_paid' && pick === undefined ? 'paid' : 'new');
+    return { k, line: l, item, sale, state };
+  });
+}
+function stubHtml() {
+  const st = S.stub;
+  const intro = `<div class="sum"><div class="lbl">Read the check stub</div>
+    <ol class="rs" style="margin:6px 0 0 18px;padding:0"><li>Take a photo of the stub.</li><li>In Photos, touch and hold the words, tap <b>Select All</b>, then <b>Copy</b>.</li><li>Paste it in the box below and tap <b>Read it</b>.</li></ol></div>
+    <div class="field"><label for="stubPh">Photo of the stub (kept with the check)</label><input id="stubPh" type="file" accept="image/*"></div>
+    ${st?.photoName ? `<p class="rs">Photo ready: ${esc(st.photoName)}</p>` : ''}
+    <div class="field"><label for="stubTx">Pasted text</label><textarea id="stubTx" rows="6" placeholder="Paste here">${esc(st?.text || '')}</textarea></div>
+    <button class="btn alt" id="readStub">Read it</button>`;
+  if (!st?.parsed) return intro;
+  const p = st.parsed, plan = stubPlan();
+  const onHand = S.items.filter(i => i.status !== 'sold_paid').sort((a, b) => String(a.tag_no).localeCompare(String(b.tag_no), undefined, { numeric: true }));
+  const pickBox = r => `<select data-pick="${r.k}"><option value="">Skip this line</option>${onHand.map(i => `<option value="${i.id}" ${r.item?.id === i.id ? 'selected' : ''}>${esc(i.tag_no)} · ${esc(i.title)}</option>`).join('')}</select>`;
+  const say = r => ({
+    match: r.sale && num(r.sale.sale_price) !== r.line.amount ? `Matches her sale. Price changes from ${money(r.sale.sale_price)} to ${money(r.line.amount)}.` : 'Matches her sale.',
+    new: 'Not marked sold yet. A sale will be recorded at the stub price.',
+    paid: 'Already marked paid on an earlier check. Skipped unless you pick it.',
+    skip: r.line.tag ? `Tag ${esc(r.line.tag)} isn’t in the app. Pick the item or skip.` : 'No tag on this line. Pick the item or skip.'
+  }[r.state]);
+  let gi = -1;
+  const rows = p.lines.map(l => {
+    if (l.kind === 'comm') return `<div class="line"><span>Less ${l.pct}% commission on ${money(l.base)}</span><b class="${l.ok ? 'pos' : 'neg'}">${money(l.amount)} ${l.ok ? '✓' : '✗'}</b></div>`;
+    gi++; const r = plan[gi];
+    return `<div class="sum"><div class="line"><span><b>${esc(l.tag || 'No tag')}</b> ${esc(r.item ? r.item.title : l.text)}</span><b>${money(l.amount)}</b></div>
+      <div class="rs">${say(r)}</div>${r.state === 'skip' || r.state === 'paid' || st.pick[r.k] !== undefined ? pickBox(r) : ''}</div>`;
+  }).join('');
+  const used = plan.filter(r => r.state === 'match' || r.state === 'new');
+  return intro + `<h2>What the stub says</h2>
+    <div class="two"><div class="field"><label for="cn">Check number</label><input id="cn" value="${esc(st.checkNo ?? p.checkNo ?? '')}"></div><div class="field"><label for="cd2">Check date</label><input id="cd2" type="date" value="${esc(st.date ?? p.date ?? today())}"></div></div>
+    ${rows}
+    <div class="sum"><dl class="kv"><dt>Lines add up to</dt><dd>${money(p.sum)}</dd><dt class="total">Stub total</dt><dd class="total ${p.totalOk ? 'pos' : 'neg'}">${p.total == null ? 'not found' : money(p.total)} ${p.totalOk ? '✓' : '✗'}</dd></dl>
+    ${p.warnings.map(w => `<p class="rs neg">${esc(w)}</p>`).join('')}
+    <p class="rs">${used.length} of ${plan.length} lines will be marked paid. No card charge comes off this stub, so card charges are set to $0.</p></div>
+    <button class="btn" id="closeStub">Close out check${st.checkNo ?? p.checkNo ? ' #' + esc(st.checkNo ?? p.checkNo) : ''}</button>
+    <button class="btn alt" id="clearStub">Start over</button>`;
+}
+function wireStub() {
+  const keep = () => { if (S.stub) { const n = document.getElementById('cn'), d = document.getElementById('cd2'); if (n) S.stub.checkNo = n.value; if (d) S.stub.date = d.value; } };
+  document.getElementById('stubPh').onchange = e => { const f = e.target.files[0]; if (!f) return; keep(); S.stub ||= { pick: {} }; S.stub.photo = f; S.stub.photoName = f.name; S.stub.text = val('stubTx'); render(); };
+  document.getElementById('readStub').onclick = busy(async () => {
+    const text = val('stubTx'); if (!text.trim()) return toast('Paste the stub text first.');
+    const { parseStub } = await import('./stub.js');
+    const parsed = parseStub(text);
+    if (!parsed.lines.some(l => l.kind === 'sale')) return toast('I couldn’t find any KC lines in that text. Try copying again.');
+    S.stub = { ...(S.stub || {}), text, parsed, pick: {}, checkNo: undefined, date: undefined }; render();
+  });
+  document.querySelectorAll('[data-pick]').forEach(c => c.onchange = () => { keep(); S.stub.pick[c.dataset.pick] = c.value; render(); });
+  const clr = document.getElementById('clearStub'); if (clr) clr.onclick = () => { S.stub = null; render(); };
+  const cl = document.getElementById('closeStub'); if (!cl) return;
+  cl.onclick = busy(async () => {
+    keep();
+    const p = S.stub.parsed, plan = stubPlan().filter(r => r.state === 'match' || r.state === 'new');
+    if (!plan.length) return toast('No lines are matched to items yet.');
+    if (p.total == null) return toast('I couldn’t read the check total.');
+    const date = S.stub.date || p.date || today(), checkNo = S.stub.checkNo || p.checkNo || null;
+    let photo_path = null;
+    if (S.stub.photo) { photo_path = `checks/${crypto.randomUUID()}.jpg`; await must(sb.storage.from('photos').upload(photo_path, await resize(S.stub.photo, 2400), { contentType: 'image/jpeg' })); }
+    const chk = await must(sb.from('nb_checks').insert({ check_no: checkNo, check_date: date, amount: p.total, closed: true, photo_path, stub_text: S.stub.text, note: p.totalOk ? 'Read from the stub' : 'Read from the stub; total did not match' }).select().single());
+    for (const r of plan) {
+      const fields = { sale_price: r.line.amount, nb_fee_pct: r.line.pct, card_fee: 0, paid: true, check_id: chk.id };
+      if (r.state === 'match') await must(sb.from('sales').update(fields).eq('id', r.sale.id));
+      else await must(sb.from('sales').insert({ ...fields, item_id: r.item.id, sale_date: date, note: `Recorded from check ${checkNo ? '#' + checkNo : 'stub'}` }));
+      await must(sb.from('items').update({ status: 'sold_paid' }).eq('id', r.item.id)); await refreshItem(r.item.id);
+    }
+    S.stub = null; toast(`Check closed. ${plan.length} sale${plan.length > 1 ? 's' : ''} marked paid.`); snark('sale'); render();
+  });
+}
 
 async function stevesWarning() {
   document.getElementById('modalText').textContent = 'Moving antiques to Steve’s house is ill-advised. Steve has a dog, two left hands and no idea what sancai means. Steve accepts no liability.';
