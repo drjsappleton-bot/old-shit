@@ -1,0 +1,523 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+const $main = document.getElementById('main');
+const $tabs = document.getElementById('tabs');
+
+// ---------- helpers ----------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+const num = v => { const n = parseFloat(String(v ?? '').replace(/[$,\s]/g, '')); return isFinite(n) ? n : 0; };
+const money = n => (n < 0 ? '−$' : '$') + Math.abs(+n || 0).toLocaleString('en-US', { minimumFractionDigits: (+n % 1) ? 2 : 0, maximumFractionDigits: 2 });
+const today = () => new Date().toLocaleDateString('en-CA');
+const val = id => document.getElementById(id)?.value ?? '';
+const fmtDate = d => d ? new Date(d + (d.length === 10 ? 'T12:00:00' : '')).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+const HOARD = 'Karen’s Hoard', STEVES = 'Steve’s House';
+const ON_HAND = ['in_stock', 'on_hold', 'sold_awaiting_payment'];
+const STATUS = { in_stock: 'In stock', on_hold: 'On hold', sold_awaiting_payment: 'Sold, waiting on payment', sold_paid: 'Sold and paid', returned: 'Returned', given_away: 'Given away', kept_personally: 'Kept personally', broken_lost: 'Broken or lost' };
+const EXP_CATS = ['Booth rent', 'Storage units', 'Artnet', 'Supplies', 'Restoration', 'Round Top travel', 'Meals', 'Photography', 'Advertising', 'Shipping', 'Property tax', 'Other'];
+const CAT_COLORS = { A: '#8a3b5c', ARC: '#6b4f2a', C: '#1d4fa3', CC: '#2f6f8f', F: '#7a4a22', G: '#3f7a3a', L: '#b07a00', M: '#5a5f8f', MIS: '#555', MISC: '#555', P: '#9a3324', R: '#6a2c70', RLG: '#6a2c70', SS: '#7a7f88' };
+const ICONS = {
+  find: '<path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm9 16-4.3-4.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  add: '<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+  checks: '<rect x="3" y="6" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 12h6" stroke="currentColor" stroke-width="2"/>',
+  expenses: '<path d="M6 3h9l3 3v15H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 11h6M9 15h6" stroke="currentColor" stroke-width="2"/>',
+  records: '<path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  settings: '<circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
+};
+const TABS = [['find', 'Find'], ['add', 'Add'], ['checks', 'Checks'], ['expenses', 'Expenses'], ['records', 'Records'], ['settings', 'Settings']];
+
+// ---------- state ----------
+const S = { view: 'find', q: '', filter: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} } };
+
+const prefixOf = tag => {
+  const t = String(tag || '').toUpperCase().trim();
+  let best = null;
+  for (const c of S.categories) if (t.startsWith(c.prefix) && /^\d/.test(t.slice(c.prefix.length)) && (!best || c.prefix.length > best.length)) best = c.prefix;
+  return best;
+};
+const catName = p => S.categories.find(c => c.prefix === p)?.name || 'Other';
+const itemById = id => S.items.find(i => i.id === id);
+const breakEven = i => Math.ceil(num(i.all_in_cost) / (1 - num(S.settings?.nb_fee_pct ?? 5) / 100));
+
+// ---------- feedback ----------
+let toastTimer;
+function toast(text, steve = false) {
+  const t = document.getElementById('toast');
+  t.classList.toggle('msg', !steve);
+  t.querySelector('.face').style.display = steve ? '' : 'none';
+  document.getElementById('toastText').textContent = text;
+  document.getElementById('toastOk').textContent = steve ? 'Ignore Steve' : 'OK';
+  t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), steve ? 8000 : 3500);
+}
+document.getElementById('toastOk').onclick = () => document.getElementById('toast').classList.remove('on');
+
+// Steve's commentary: about 2 to 3 a week on each device, only after a save.
+let SNARK = [];
+fetch('snark-lines.json').then(r => r.json()).then(j => SNARK = j.lines || []).catch(() => {});
+function snark(event, force = false) {
+  if (!S.settings?.snark_enabled && !force) return;
+  let shown = []; try { shown = JSON.parse(localStorage.getItem('snarkShown') || '[]'); } catch {}
+  const now = Date.now(), week = shown.filter(t => now - t < 7 * 864e5);
+  if (!force && (week.length >= 3 || week.some(t => now - t < 864e5) || Math.random() > 0.25)) return;
+  const pool = SNARK.filter(l => l.event === event || l.event === 'any');
+  if (!pool.length) return;
+  setTimeout(() => toast(pool[Math.floor(Math.random() * pool.length)].text, true), 900);
+  try { localStorage.setItem('snarkShown', JSON.stringify([...week, now])); } catch {}
+}
+
+// ---------- data ----------
+async function must(p) { const { data, error } = await p; if (error) throw error; return data; }
+async function loadAll() {
+  const [settings, categories, places, items, photos, me] = await Promise.all([
+    must(sb.from('settings').select('*').eq('id', 1).single()),
+    must(sb.from('categories').select('*')),
+    must(sb.from('places').select('*').order('sort')),
+    fetchAll('items'),
+    must(sb.from('photos').select('id,item_id,path,sort').not('item_id', 'is', null).order('sort')),
+    must(sb.from('members').select('role').eq('user_id', (await sb.auth.getUser()).data.user.id))
+  ]);
+  Object.assign(S, { settings, categories, places, items });
+  S.role = me[0]?.role || null;
+  S.photos = {}; for (const p of photos) (S.photos[p.item_id] ||= []).push(p.path);
+}
+async function fetchAll(table, select = '*') {
+  const out = []; for (let from = 0; ; from += 1000) {
+    const rows = await must(sb.from(table).select(select).range(from, from + 999));
+    out.push(...rows); if (rows.length < 1000) return out;
+  }
+}
+async function refreshItem(id) {
+  const row = await must(sb.from('items').select('*').eq('id', id).single());
+  const k = S.items.findIndex(i => i.id === id); if (k >= 0) S.items[k] = row; else S.items.push(row);
+  return row;
+}
+async function signed(paths) {
+  const need = paths.filter(p => !S.urls[p]);
+  if (need.length) {
+    const { data } = await sb.storage.from('photos').createSignedUrls(need, 3600 * 12);
+    for (const d of data || []) if (d.signedUrl) S.urls[d.path] = d.signedUrl;
+  }
+}
+async function resize(file, max = 1600) {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
+}
+async function addPhoto(itemId, file) {
+  const blob = await resize(file);
+  const path = `${itemId}/${crypto.randomUUID()}.jpg`;
+  await must(sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg' }));
+  await must(sb.from('photos').insert({ item_id: itemId, path, sort: (S.photos[itemId] || []).length }));
+  (S.photos[itemId] ||= []).push(path);
+}
+
+// ---------- rendering ----------
+const flags = i => [i.needs_tag && '<span class="flag f-tag">Needs tag</span>', i.out_for_repair && '<span class="flag f-rep">Out for repair</span>', i.status === 'sold_awaiting_payment' && '<span class="flag f-pay">Waiting on payment</span>'].filter(Boolean).join('');
+const thumb = i => { const p = (S.photos[i.id] || [])[0]; const pre = i.prefix || '?'; return `<div class="th" style="background:${CAT_COLORS[pre] || '#555'}">${p && S.urls[p] ? `<img src="${esc(S.urls[p])}" alt="">` : esc(pre)}</div>`; };
+const tabFor = v => ({ item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
+
+function render() {
+  $tabs.hidden = !S.session;
+  $tabs.innerHTML = TABS.map(([k, t]) => `<button data-go="${k}" aria-current="${tabFor(S.view) === k}"><svg viewBox="0 0 24 24">${ICONS[k]}</svg>${t}</button>`).join('');
+  Promise.resolve(V[S.view]()).then(html => { if (html != null) { $main.innerHTML = html; after[S.view]?.(); } }).catch(showError);
+}
+function go(v, opts = {}) { Object.assign(S, opts); S.view = v; $main.scrollTop = 0; render(); }
+function showError(e) { console.error(e); toast('Something went wrong: ' + (e.message || e)); }
+
+const V = {
+  login() {
+    return `<h1>Old Shit</h1><p class="rs">Sign in once on this device and it stays signed in.</p>
+    <form id="loginForm"><div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="username" required></div>
+    <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div>
+    <div class="err" id="loginErr"></div><button class="btn">Sign in</button></form>`;
+  },
+  find() {
+    const q = S.q.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
+    let list = S.items.filter(i => S.showSold || ON_HAND.includes(i.status));
+    if (words.length) list = list.filter(i => { const h = `${i.tag_no} ${i.title} ${i.description || ''} ${i.source || ''}`.toLowerCase(); return words.every(w => h.includes(w)); });
+    const f = { tag: i => i.needs_tag, rep: i => i.out_for_repair, pay: i => i.status === 'sold_awaiting_payment' };
+    const counts = Object.fromEntries(Object.entries(f).map(([k, fn]) => [k, S.items.filter(fn).length]));
+    if (S.filter) list = list.filter(f[S.filter]);
+    list.sort((a, b) => a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
+    const shown = list.slice(0, 300);
+    signed(shown.map(i => (S.photos[i.id] || [])[0]).filter(Boolean)).then(() => { for (const im of shown) { const p = (S.photos[im.id] || [])[0]; const el = document.querySelector(`[data-i="${im.id}"] .th`); if (p && S.urls[p] && el && !el.querySelector('img')) el.innerHTML = `<img src="${esc(S.urls[p])}" alt="">`; } });
+    let out = `<h1>Find</h1><div class="search"><svg width="18" height="18" viewBox="0 0 24 24">${ICONS.find}</svg><input id="q" type="search" placeholder="Tag or words, e.g. chinese bowl" value="${esc(S.q)}" aria-label="Search items" autocomplete="off"></div>
+    <div class="chips"><button class="chip" data-f="tag" aria-pressed="${S.filter === 'tag'}">Needs tag<b>${counts.tag}</b></button><button class="chip" data-f="rep" aria-pressed="${S.filter === 'rep'}">Out for repair<b>${counts.rep}</b></button><button class="chip" data-f="pay" aria-pressed="${S.filter === 'pay'}">Waiting on payment<b>${counts.pay}</b></button><button class="chip" id="showSold" aria-pressed="${S.showSold}">Include sold</button></div>`;
+    let last = null;
+    for (const i of shown) {
+      const c = i.prefix ? `${i.prefix} ${catName(i.prefix)}` : 'Other';
+      if (c !== last) { out += `<div class="cat">${esc(c)}</div>`; last = c; }
+      out += `<button class="row" data-i="${i.id}">${thumb(i)}<div><div class="rt">${esc(i.tag_no)} · ${esc(i.title)}</div><div class="rs one">${flags(i) || esc(i.location)}</div></div><div class="rp"><b>${i.list_price != null ? money(i.list_price) : '—'}</b>cost ${money(i.all_in_cost)}</div></button>`;
+    }
+    if (!S.items.length) out += `<p class="empty">No items yet. Add one, or import her workbook from Settings.</p>`;
+    else if (!list.length) out += `<p class="empty">Nothing matches. Try fewer words.</p>`;
+    else if (list.length > shown.length) out += `<p class="rs">Showing the first ${shown.length} of ${list.length}. Type more to narrow it.</p>`;
+    return out;
+  },
+  async item() {
+    const i = itemById(S.item); if (!i) return go('find');
+    const paths = S.photos[i.id] || []; await signed(paths);
+    const [repairs, log] = await Promise.all([
+      must(sb.from('repairs').select('*').eq('item_id', i.id).order('sent_date', { ascending: false })),
+      must(sb.from('change_log').select('*').or(`row_id.eq.${i.id},new_values->>item_id.eq.${i.id}`).order('at', { ascending: false }).limit(50))
+    ]);
+    const open = repairs.find(r => !r.returned_date);
+    S.openRepair = open || null;
+    return `<button class="back" data-go="find">‹ Find</button>
+    <div class="hero">${paths.length ? paths.map(p => `<img src="${esc(S.urls[p] || '')}" alt="Photo of ${esc(i.title)}">`).join('') : `<div class="ph" style="background:${CAT_COLORS[i.prefix] || '#555'}">${esc(i.tag_no)}</div>`}</div>
+    <label class="btn alt" style="display:grid;place-items:center;margin-top:8px" for="morePh">+ Add photo<input id="morePh" type="file" accept="image/*" hidden></label>
+    <h1 style="margin-top:14px">${esc(i.tag_no)} · ${esc(i.title)}</h1>
+    ${i.description ? `<div class="rs">${esc(i.description)}</div>` : ''}<div style="margin-top:8px">${flags(i)}</div>
+    <div class="pricetag"><div><div class="lbl">Sticker</div><div class="big">${i.list_price != null ? money(i.list_price) : '—'}</div></div><div><div class="lbl">All-in cost</div><div class="big">${money(i.all_in_cost)}</div></div><div style="grid-column:1/-1" class="lbl">Breaks even after the ${num(S.settings.nb_fee_pct)}% Nick Brock fee at ${money(breakEven(i))}</div></div>
+    <dl class="kv"><dt>K Goods</dt><dd>${money(i.purchase_price)}</dd><dt>Repair</dt><dd>${money(i.repair_cost)}</dd><dt>Shipping</dt><dd>${money(i.shipping_cost)}</dd><dt>Bought</dt><dd>${esc(fmtDate(i.purchase_date)) || '—'}</dd><dt>Source</dt><dd>${esc(i.source || '—')}</dd><dt>Where</dt><dd>${esc(i.location)}</dd><dt>Status</dt><dd>${esc(STATUS[i.status])}</dd></dl>
+    ${i.needs_tag ? `<button class="btn alt" id="tagDone">Tag is made</button>` : ''}
+    ${open ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair with ${esc(open.repairer)}</b><dl class="kv"><dt>Sent</dt><dd>${esc(fmtDate(open.sent_date))}</dd><dt>Estimate</dt><dd>${open.estimate != null ? money(open.estimate) : 'Not known'}</dd>${open.work ? `<dt>Work</dt><dd>${esc(open.work)}</dd>` : ''}</dl><button class="btn" data-go="back">Mark repaired</button></div>`
+      : ON_HAND.includes(i.status) ? `<div class="btns"><button class="btn alt" data-go="move">Move</button><button class="btn alt" data-go="send">Send for repair</button></div>` : ''}
+    <div class="btns"><button class="btn alt" data-go="edit">Edit</button>${['in_stock', 'on_hold'].includes(i.status) ? `<button class="btn" data-go="sold">Mark sold</button>` : '<span></span>'}</div>
+    ${i.notes ? `<h2>Notes</h2><div class="rs" style="white-space:pre-wrap">${esc(i.notes)}</div>` : ''}
+    <h2>History</h2>${log.map(historyLine).join('') || '<div class="rs">No changes yet.</div>'}`;
+  },
+  add() { return itemForm(null); },
+  edit() { return itemForm(itemById(S.item)); },
+  sold() {
+    const i = itemById(S.item);
+    return `<button class="back" data-go="item">‹ ${esc(i.tag_no)}</button><h1>Mark sold</h1><div class="rs">${esc(i.tag_no)} · ${esc(i.title)}</div>
+    <div class="two"><div class="field"><label for="sp">Sold for $</label><input id="sp" inputmode="decimal" value="${i.list_price ?? ''}"></div><div class="field"><label for="sd">Date</label><input id="sd" type="date" value="${today()}"></div></div>
+    <div class="two"><div class="field"><label for="cc">CC charge $ (if known)</label><input id="cc" inputmode="decimal" placeholder="0"></div><div class="field"><label for="ex">Extra comm $</label><input id="ex" inputmode="decimal" placeholder="0"></div></div>
+    <div class="field"><label for="buyer">Buyer (optional)</label><input id="buyer"></div>
+    <div class="sum" id="soldSum"></div>
+    <div class="rs" style="margin:-4px 0 10px">The card fee is usually filled in later, on the Checks screen, when the Nick Brock check arrives.</div>
+    <button class="btn" id="saveSale">Save sale</button>`;
+  },
+  move() {
+    const i = itemById(S.item), pl = S.places.filter(p => p.kind === 'place' && p.active && p.name !== STEVES);
+    return `<button class="back" data-go="item">‹ ${esc(i.tag_no)}</button><h1>Move item</h1><div class="rs">${esc(i.tag_no)} · now at ${esc(i.location)}</div>
+    <div class="field"><label for="mvd">Date moved</label><input id="mvd" type="date" value="${today()}"></div>
+    <div style="display:grid;gap:10px">${pl.map(p => `<button class="btn ${p.name === i.location ? '' : 'alt'}" data-mv="${esc(p.name)}">${esc(p.name)}</button>`).join('')}
+    <div class="two"><input id="newPlace" class="field" style="margin:0;min-height:48px;border:1px solid var(--line);border-radius:12px;padding:0 12px;font:16px inherit;background:var(--bg);color:var(--ink)" placeholder="New place"><button class="btn alt" id="addPlace">+ Add a place</button></div>
+    <button class="btn warn" data-mv="${STEVES}">${STEVES} (not recommended)</button></div>
+    <div class="rs" style="margin-top:10px">Going to a repairer? Use Send for repair so the cost gets tracked.</div>`;
+  },
+  send() {
+    const i = itemById(S.item), reps = S.places.filter(p => p.kind === 'repairer' && p.active);
+    return `<button class="back" data-go="item">‹ ${esc(i.tag_no)}</button><h1>Send for repair</h1><div class="rs">${esc(i.tag_no)} · ${esc(i.title)}</div>
+    <div class="field"><label for="rr">Repairer</label><select id="rr">${reps.map(r => `<option>${esc(r.name)}</option>`).join('')}<option value="__add">+ Add a repairer…</option></select></div>
+    <div class="field" id="newRepWrap" hidden><label for="newRep">New repairer</label><input id="newRep" placeholder="Name"></div>
+    <div class="two"><div class="field"><label for="rd">Date sent</label><input id="rd" type="date" value="${today()}"></div><div class="field"><label for="re">Estimate $ (if known)</label><input id="re" inputmode="decimal" placeholder="Optional"></div></div>
+    <div class="field"><label for="rw">What is being done (optional)</label><input id="rw" placeholder="Rewire, regild frame"></div>
+    <button class="btn" id="doSend">Send for repair</button>`;
+  },
+  back() {
+    const i = itemById(S.item), r = S.openRepair; if (!r) return go('item');
+    const pl = S.places.filter(p => p.kind === 'place' && p.active && p.name !== STEVES);
+    return `<button class="back" data-go="item">‹ ${esc(i.tag_no)}</button><h1>Mark repaired</h1><div class="rs">${esc(i.tag_no)} · back from ${esc(r.repairer)}</div>
+    <div class="two"><div class="field"><label for="bc">Final repair cost $</label><input id="bc" inputmode="decimal" value="${r.estimate ?? ''}"></div><div class="field"><label for="bd">Date back</label><input id="bd" type="date" value="${today()}"></div></div>
+    <div class="field"><label for="bw">Where it goes now</label><select id="bw">${pl.map(p => `<option>${esc(p.name)}</option>`).join('')}</select></div>
+    <div class="sum"><dl class="kv"><dt>Repair so far</dt><dd>${money(i.repair_cost)}</dd><dt>This repair</dt><dd id="bthis">${money(num(r.estimate))}</dd><dt class="total">All-in cost after</dt><dd class="total" id="ball">${money(num(i.all_in_cost) + num(r.estimate))}</dd></dl></div>
+    <button class="btn" id="doBack">Mark repaired</button>`;
+  },
+  async checks() {
+    const [sales, checks] = await Promise.all([
+      must(sb.from('sales').select('*').eq('paid', false).order('sale_date')),
+      must(sb.from('nb_checks').select('*').order('check_date', { ascending: false }).limit(12))
+    ]);
+    S.sales = sales; S.checks = checks;
+    for (const s of sales) S.check.fees[s.id] ||= { nb: num(s.nb_fee_pct), cc: num(s.card_fee) };
+    return `<h1>Nick Brock check</h1><button class="btn alt" disabled>Scan statement (coming later)</button>
+    <div class="two"><div class="field"><label for="ca">Check amount $</label><input id="ca" inputmode="decimal" value="${esc(S.check.amount ?? '')}"></div><div class="field"><label for="cd">Date</label><input id="cd" type="date" value="${S.check.date || today()}"></div></div>
+    <h2>Sales waiting on payment</h2>${sales.length ? sales.map(s => { const i = itemById(s.item_id) || {}; const f = S.check.fees[s.id]; return `<div class="sum"><label class="chk"><input type="checkbox" data-tick="${s.id}" ${S.check.ticked[s.id] ? 'checked' : ''}><span>${esc(i.tag_no)} · ${esc(i.title)}<br><span class="rs">Sold ${money(s.sale_price)} on ${esc(fmtDate(s.sale_date))}${s.buyer ? ' to ' + esc(s.buyer) : ''}</span></span><b data-net="${s.id}"></b></label>
+      <div class="two"><div class="field"><label for="nb-${s.id}">NB fee %</label><input id="nb-${s.id}" data-nb="${s.id}" inputmode="decimal" value="${f.nb}"></div><div class="field"><label for="cc-${s.id}">CC charge $</label><input id="cc-${s.id}" data-cc="${s.id}" inputmode="decimal" value="${f.cc}"></div></div></div>`; }).join('') : '<p class="empty">No sales are waiting on payment.</p>'}
+    <div class="sum" id="checkSum"></div><button class="btn" id="closeCheck">Close out this check</button>
+    ${checks.length ? `<h2>Past checks</h2>${checks.map(c => `<div class="line"><span>${esc(fmtDate(c.check_date))}</span><b>${money(c.amount)}</b></div>`).join('')}` : ''}`;
+  },
+  async expenses() {
+    const y = new Date().getFullYear();
+    S.expenses = await must(sb.from('expenses').select('*').gte('spent_on', `${y}-01-01`).order('spent_on', { ascending: false }));
+    const month = today().slice(0, 7), mine = S.expenses.filter(e => e.spent_on.startsWith(month));
+    const hasRent = mine.some(e => e.category === 'Booth rent');
+    return `<h1>Expenses</h1><div class="sum"><div class="lbl">This month</div><div class="big">${money(mine.reduce((a, e) => a + num(e.amount), 0))}</div><div class="rs">This year: ${money(S.expenses.reduce((a, e) => a + num(e.amount), 0))}</div></div>
+    ${hasRent ? '' : `<button class="btn alt" id="addRent">Add this month’s booth rent, ${money(S.settings.monthly_rent)}</button>`}
+    <h2>Add an expense</h2><div class="two"><div class="field"><label for="xd">Date</label><input id="xd" type="date" value="${today()}"></div><div class="field"><label for="xa">Amount $</label><input id="xa" inputmode="decimal"></div></div>
+    <div class="field"><label for="xc">Category</label><select id="xc">${EXP_CATS.map(c => `<option>${c}</option>`).join('')}</select></div>
+    <div class="two"><div class="field"><label for="xv">Paid to</label><input id="xv"></div><div class="field"><label for="xn">Note</label><input id="xn"></div></div>
+    <button class="btn" id="saveExp">Save expense</button>
+    <h2>This year</h2>${S.expenses.map(e => `<div class="line"><span>${esc(e.category)}${e.vendor ? ', ' + esc(e.vendor) : ''}<br><span class="rs">${esc(fmtDate(e.spent_on))}${e.note ? ' · ' + esc(e.note) : ''}</span></span><b>${money(e.amount)}</b></div>`).join('') || '<p class="empty">None yet.</p>'}`;
+  },
+  async records() {
+    const log = await must(sb.from('change_log').select('*').order('at', { ascending: false }).limit(30));
+    const onHand = S.items.filter(i => ON_HAND.includes(i.status));
+    return `<h1>Records</h1><div class="sum"><dl class="kv"><dt>Items on hand</dt><dd>${onHand.length}</dd><dt>Their all-in cost</dt><dd>${money(onHand.reduce((a, i) => a + num(i.all_in_cost), 0))}</dd><dt>Their sticker prices</dt><dd>${money(onHand.reduce((a, i) => a + num(i.list_price), 0))}</dd></dl></div>
+    <button class="btn" id="dlExcel">Download Excel now</button>
+    <div class="sum"><dl class="kv"><dt>Backup email</dt><dd>${esc(S.settings.backup_frequency)}</dd></dl><div class="rs">Automatic emailing is being set up next. Until then, use Download Excel.</div></div>
+    <h2>Latest changes</h2>${log.map(historyLine).join('')}`;
+  },
+  settings() {
+    const s = S.settings;
+    const list = kind => S.places.filter(p => p.kind === kind && p.name !== STEVES).map(p => `<label class="chk" style="grid-template-columns:minmax(0,1fr) auto"><span>${esc(p.name)}</span><input type="checkbox" data-active="${p.id}" ${p.active ? 'checked' : ''} aria-label="Show ${esc(p.name)}"></label>`).join('');
+    return `<h1>Settings</h1>
+    <h2>Pricing</h2><div class="two"><div class="field"><label for="s-mk">Default markup %</label><input id="s-mk" inputmode="decimal" value="${num(s.default_markup_pct)}"></div><div class="field"><label for="s-nb">Nick Brock fee %</label><input id="s-nb" inputmode="decimal" value="${num(s.nb_fee_pct)}"></div></div>
+    <h2>Booth</h2><div class="field"><label for="s-rent">Monthly booth rent $</label><input id="s-rent" inputmode="decimal" value="${num(s.monthly_rent)}"></div>
+    <h2>Backups</h2><div class="field"><label for="s-fq">Email a backup</label><select id="s-fq">${[['weekly', 'Weekly'], ['biweekly', 'Every 2 weeks'], ['monthly', 'Monthly'], ['off', 'Off']].map(([v, t]) => `<option value="${v}" ${s.backup_frequency === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <h2>Steve</h2><label class="chk" style="grid-template-columns:minmax(0,1fr) auto"><span>Steve’s commentary<br><span class="rs">${s.snark_enabled ? 'On. He has opinions.' : 'Off. Steve has been silenced.'}</span></span><input type="checkbox" id="s-sn" ${s.snark_enabled ? 'checked' : ''}></label>
+    <button class="btn" id="saveSettings">Save settings</button>
+    <div class="rs" style="margin-top:8px">Changes apply to new items and sales. Saved sales keep the fee they were saved with.</div>
+    <h2>Places</h2>${list('place')}<h2>Repairers</h2>${list('repairer')}<div class="rs">Untick to hide one from the lists. Nothing is deleted.</div>
+    ${S.role === 'developer' ? `<h2>Developer</h2><div class="btns"><button class="btn alt" data-go="import">Import workbook</button><button class="btn alt" id="testSnark">Test a Steve pop-up</button></div>` : ''}
+    <h2>Account</h2><button class="btn alt" id="signOut">Sign out of this device</button>`;
+  },
+  import() {
+    return `<button class="back" data-go="settings">‹ Settings</button><h1>Import workbook</h1>
+    <p class="rs">Reads the "10.12.26 ACTIVE 2026" and "SOLD 2026" tabs. Nothing is changed until you press Import. Running it again later updates imported items by tag number and adds new ones, so it can be re-run at Christmas with her latest copy.</p>
+    <label class="photo" for="wb">Choose her .xlsx file<input id="wb" type="file" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+    <div id="impOut"></div>`;
+  }
+};
+
+function itemForm(i) {
+  const edit = !!i; const pl = S.places.filter(p => p.kind === 'place' && p.active && p.name !== STEVES);
+  S.priceMode = edit ? (i.price_mode === 'percent' ? 'percent' : 'fixed') : (S.priceMode || 'default');
+  return `${edit ? `<button class="back" data-go="item">‹ ${esc(i.tag_no)}</button>` : ''}<h1>${edit ? 'Edit item' : 'Add item'}</h1>
+  ${edit ? '' : `<label class="photo" for="ph">${S.newPhoto ? `<img src="${S.newPhoto.url}" alt="New photo">` : 'Tap to add a photo'}<input id="ph" type="file" accept="image/*"></label>`}
+  <div class="two"><div class="field"><label for="ft">Tag number</label><input id="ft" autocapitalize="characters" autocomplete="off" value="${esc(i?.tag_no)}" placeholder="C172"></div><div class="field"><label for="fp">K Goods $</label><input id="fp" inputmode="decimal" value="${i?.purchase_price ?? ''}"></div></div>
+  <div class="rs" id="tagHint">&nbsp;</div>
+  <div class="field"><label for="fn">Short name</label><input id="fn" value="${esc(i?.title)}" placeholder="Bowl, famille rose"></div>
+  <div class="field"><label for="fsrc">Source (seller or auction)</label><input id="fsrc" value="${esc(i?.source)}" placeholder="Leland Little, lot 212"></div>
+  <div class="field"><label for="fd">Description (optional)</label><textarea id="fd" rows="2">${esc(i?.description)}</textarea></div>
+  <div class="two"><div class="field"><label for="fr">Repair $</label><input id="fr" inputmode="decimal" value="${i?.repair_cost ?? ''}" placeholder="0"></div><div class="field"><label for="fs">Shipping $</label><input id="fs" inputmode="decimal" value="${i?.shipping_cost ?? ''}" placeholder="0"></div></div>
+  <div class="field"><label for="fdate">Bought on</label><input id="fdate" type="date" value="${i?.purchase_date || today()}"></div>
+  <h2>List price</h2><div class="chips" style="margin:6px 0"><button class="chip" data-pm="default" aria-pressed="${S.priceMode === 'default'}">Default +${num(S.settings.default_markup_pct)}%</button><button class="chip" data-pm="percent" aria-pressed="${S.priceMode === 'percent'}">Custom %</button><button class="chip" data-pm="fixed" aria-pressed="${S.priceMode === 'fixed'}">Set price</button></div>
+  <div class="field" id="pctWrap" ${S.priceMode === 'percent' ? '' : 'hidden'}><label for="fpct">Markup %</label><input id="fpct" inputmode="decimal" value="${i?.price_pct ?? 40}"></div>
+  <div class="field" id="fixWrap" ${S.priceMode === 'fixed' ? '' : 'hidden'}><label for="fl">List $</label><input id="fl" inputmode="decimal" value="${i?.list_price ?? ''}"></div>
+  <div class="sum"><div class="lbl" id="lpw">List</div><div class="big" id="lp">—</div></div>
+  ${edit ? '' : `<div class="field"><label for="fw">Where</label><select id="fw">${pl.map(p => `<option ${p.name === HOARD ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+  <label class="chk" style="grid-template-columns:28px minmax(0,1fr)"><input type="checkbox" id="fneedtag" checked><span>Needs a tag</span></label>`}
+  <div class="err" id="formErr"></div><button class="btn" id="saveItem">${edit ? 'Save changes' : 'Save item'}</button>`;
+}
+function computeList() {
+  const all = num(val('fp')) + num(val('fr')) + num(val('fs'));
+  if (S.priceMode === 'fixed') return { list: val('fl') === '' ? null : num(val('fl')), note: 'List, typed' };
+  const pct = S.priceMode === 'percent' ? num(val('fpct')) : num(S.settings.default_markup_pct);
+  return { list: Math.round(all * (1 + pct / 100)), pct, note: `List, all-in ${money(all)} + ${pct}%` };
+}
+function updateList() { const el = document.getElementById('lp'); if (!el) return; const c = computeList(); el.textContent = c.list == null ? '—' : money(c.list); document.getElementById('lpw').textContent = c.note; }
+
+function historyLine(l) {
+  const when = new Date(l.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const n = l.new_values || {}, o = l.old_values || {};
+  let what;
+  if (n.imported_from && l.action === 'INSERT') what = `Imported from workbook (${esc(n.imported_from)})`;
+  else if (l.table_name === 'moves') what = `Moved ${esc(n.from_location || '')} → ${esc(n.to_location)}`;
+  else if (l.table_name === 'repairs') what = l.action === 'INSERT' ? `Sent for repair to ${esc(n.repairer)}${n.estimate != null ? ', estimate ' + money(n.estimate) : ''}` : n.returned_date && !o.returned_date ? `Back from ${esc(n.repairer)}, cost ${money(n.final_cost)}` : 'Repair updated';
+  else if (l.table_name === 'sales') what = l.action === 'INSERT' ? `Sold for ${money(n.sale_price)}` : diff(o, n, 'Sale');
+  else if (l.table_name === 'photos') what = 'Photo added';
+  else if (l.action === 'INSERT') what = `${esc(l.table_name)} added${n.tag_no ? ': ' + esc(n.tag_no) : ''}`;
+  else what = diff(o, n, n.tag_no || l.table_name);
+  return `<div class="log"><b>${what}</b><br>${esc(when)}</div>`;
+}
+function diff(o, n, label) {
+  const skip = new Set(['updated_at', 'all_in_cost', 'nb_fee', 'net', 'import_raw']);
+  const ch = Object.keys(n).filter(k => !skip.has(k) && JSON.stringify(o[k]) !== JSON.stringify(n[k])).map(k => `${k.replace(/_/g, ' ')}: ${esc(o[k] ?? '—')} → ${esc(n[k] ?? '—')}`);
+  return `${esc(label)}: ${ch.join('; ') || 'updated'}`;
+}
+
+// ---------- per-view wiring ----------
+const after = {
+  login() {
+    document.getElementById('loginForm').onsubmit = async e => {
+      e.preventDefault();
+      const { error } = await sb.auth.signInWithPassword({ email: val('em'), password: val('pw') });
+      if (error) document.getElementById('loginErr').textContent = error.message;
+    };
+  },
+  find() { const q = document.getElementById('q'); if (S.focusSearch) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } },
+  add() { wireForm(null); },
+  edit() { wireForm(itemById(S.item)); },
+  sold() {
+    const i = itemById(S.item);
+    const upd = () => { const p = num(val('sp')), fee = Math.round(p * num(S.settings.nb_fee_pct)) / 100, net = p - fee - num(val('cc')) - num(val('ex')), prof = net - num(i.all_in_cost);
+      document.getElementById('soldSum').innerHTML = `<dl class="kv"><dt>Sold for</dt><dd>${money(p)}</dd><dt>Nick Brock ${num(S.settings.nb_fee_pct)}%</dt><dd class="neg">−${money(fee)}</dd><dt>CC charge</dt><dd class="neg">−${money(num(val('cc')))}</dd><dt>Extra comm</dt><dd class="neg">−${money(num(val('ex')))}</dd><dt class="total">Net check</dt><dd class="total">${money(net)}</dd><dt>Profit after all-in cost</dt><dd class="${prof < 0 ? 'neg' : 'pos'}">${money(Math.round(prof * 100) / 100)}</dd></dl>`; };
+    ['sp', 'cc', 'ex'].forEach(id => document.getElementById(id).oninput = upd); upd();
+    document.getElementById('saveSale').onclick = busy(async () => {
+      if (num(val('sp')) <= 0) return toast('Enter what it sold for.');
+      await must(sb.from('sales').insert({ item_id: i.id, sale_date: val('sd') || today(), sale_price: num(val('sp')), nb_fee_pct: num(S.settings.nb_fee_pct), card_fee: num(val('cc')), extra_comm: num(val('ex')), buyer: val('buyer') || null }));
+      await must(sb.from('items').update({ status: 'sold_awaiting_payment' }).eq('id', i.id));
+      await refreshItem(i.id); toast('Sale saved.'); snark('sale'); go('item');
+    });
+  },
+  move() {
+    const i = itemById(S.item);
+    const doMove = async to => { if (to === i.location) return go('item');
+      await must(sb.from('moves').insert({ item_id: i.id, from_location: i.location, to_location: to, moved_on: val('mvd') || today() }));
+      await must(sb.from('items').update({ location: to }).eq('id', i.id)); await refreshItem(i.id); toast('Moved to ' + to + '.'); go('item'); };
+    document.querySelectorAll('[data-mv]').forEach(b => b.onclick = busy(async () => {
+      const to = b.dataset.mv;
+      if (to === STEVES && !(await stevesWarning())) return;
+      await doMove(to);
+    }));
+    document.getElementById('addPlace').onclick = busy(async () => { const n = val('newPlace').trim(); if (!n) return toast('Type the place first.');
+      const row = await must(sb.from('places').insert({ name: n, kind: 'place', sort: 50 }).select().single()); S.places.push(row); render(); });
+  },
+  send() {
+    const i = itemById(S.item), rr = document.getElementById('rr');
+    rr.onchange = () => document.getElementById('newRepWrap').hidden = rr.value !== '__add';
+    document.getElementById('doSend').onclick = busy(async () => {
+      let rep = rr.value;
+      if (rep === '__add') { rep = val('newRep').trim(); if (!rep) return toast('Type the repairer’s name.');
+        if (!S.places.some(p => p.name === rep)) S.places.push(await must(sb.from('places').insert({ name: rep, kind: 'repairer', sort: 50 }).select().single())); }
+      await must(sb.from('repairs').insert({ item_id: i.id, repairer: rep, sent_date: val('rd') || today(), estimate: val('re') === '' ? null : num(val('re')), work: val('rw') || null }));
+      await must(sb.from('items').update({ out_for_repair: true, location: rep }).eq('id', i.id));
+      await refreshItem(i.id); toast('Sent to ' + rep + '.'); snark('repair'); go('item');
+    });
+  },
+  back() {
+    const i = itemById(S.item), r = S.openRepair;
+    document.getElementById('bc').oninput = () => { const c = num(val('bc')); document.getElementById('bthis').textContent = money(c); document.getElementById('ball').textContent = money(num(i.all_in_cost) + c); };
+    document.getElementById('doBack').onclick = busy(async () => {
+      const c = num(val('bc')), to = val('bw');
+      await must(sb.from('repairs').update({ returned_date: val('bd') || today(), final_cost: c }).eq('id', r.id));
+      await must(sb.from('items').update({ repair_cost: num(i.repair_cost) + c, out_for_repair: false, location: to }).eq('id', i.id));
+      await refreshItem(i.id); toast('Marked repaired.'); snark('repair'); go('item');
+    });
+  },
+  item() {
+    const i = itemById(S.item);
+    document.getElementById('morePh').onchange = busy(async e => { const f = e.target.files[0]; if (!f) return; toast('Uploading photo…'); await addPhoto(i.id, f); toast('Photo added.'); render(); });
+    const td = document.getElementById('tagDone'); if (td) td.onclick = busy(async () => { await must(sb.from('items').update({ needs_tag: false }).eq('id', i.id)); await refreshItem(i.id); render(); });
+  },
+  checks() {
+    const upd = () => {
+      let sum = 0;
+      for (const s of S.sales) { const f = S.check.fees[s.id]; const net = num(s.sale_price) - Math.round(num(s.sale_price) * f.nb) / 100 - f.cc - num(s.extra_comm);
+        const el = document.querySelector(`[data-net="${s.id}"]`); if (el) el.textContent = money(Math.round(net * 100) / 100); if (S.check.ticked[s.id]) sum += net; }
+      const amt = num(val('ca')), d = Math.round((amt - sum) * 100) / 100;
+      document.getElementById('checkSum').innerHTML = `<dl class="kv"><dt>Ticked sales, net</dt><dd>${money(Math.round(sum * 100) / 100)}</dd><dt>Check</dt><dd>${money(amt)}</dd></dl><div class="lbl">Difference</div><div class="big ${Math.abs(d) < 0.01 ? 'pos' : 'neg'}">${money(d)}</div><div class="rs">${Math.abs(d) < 0.01 ? 'Matches. Ready to close.' : 'Adjust the fee or card charge on a sale until this is $0.'}</div>`;
+    };
+    document.querySelectorAll('[data-tick]').forEach(c => c.onchange = () => { S.check.ticked[c.dataset.tick] = c.checked; upd(); });
+    document.querySelectorAll('[data-nb]').forEach(c => c.oninput = () => { S.check.fees[c.dataset.nb].nb = num(c.value); upd(); });
+    document.querySelectorAll('[data-cc]').forEach(c => c.oninput = () => { S.check.fees[c.dataset.cc].cc = num(c.value); upd(); });
+    document.getElementById('ca').oninput = e => { S.check.amount = e.target.value; upd(); };
+    document.getElementById('cd').onchange = e => S.check.date = e.target.value;
+    upd();
+    document.getElementById('closeCheck').onclick = busy(async () => {
+      const ids = Object.keys(S.check.ticked).filter(k => S.check.ticked[k]);
+      if (!ids.length || num(val('ca')) <= 0) return toast('Enter the check amount and tick its sales.');
+      const chk = await must(sb.from('nb_checks').insert({ check_date: val('cd') || today(), amount: num(val('ca')), closed: true }).select().single());
+      for (const id of ids) { const s = S.sales.find(x => x.id === id), f = S.check.fees[id];
+        await must(sb.from('sales').update({ nb_fee_pct: f.nb, card_fee: f.cc, paid: true, check_id: chk.id }).eq('id', id));
+        await must(sb.from('items').update({ status: 'sold_paid' }).eq('id', s.item_id)); await refreshItem(s.item_id); }
+      S.check = { ticked: {}, fees: {} }; toast(`Check closed. ${ids.length} sale${ids.length > 1 ? 's' : ''} marked paid.`); render();
+    });
+  },
+  expenses() {
+    const save = async row => { await must(sb.from('expenses').insert(row)); toast('Expense saved.'); render(); };
+    const r = document.getElementById('addRent'); if (r) r.onclick = busy(() => save({ spent_on: today().slice(0, 8) + '01', category: 'Booth rent', amount: num(S.settings.monthly_rent), vendor: 'Nick Brock' }));
+    document.getElementById('saveExp').onclick = busy(() => num(val('xa')) > 0 ? save({ spent_on: val('xd') || today(), category: val('xc'), amount: num(val('xa')), vendor: val('xv') || null, note: val('xn') || null }) : toast('Enter an amount.'));
+  },
+  records() { document.getElementById('dlExcel').onclick = busy(downloadExcel); },
+  settings() {
+    document.getElementById('saveSettings').onclick = busy(async () => {
+      S.settings = await must(sb.from('settings').update({ default_markup_pct: num(val('s-mk')), nb_fee_pct: num(val('s-nb')), monthly_rent: num(val('s-rent')), backup_frequency: val('s-fq'), snark_enabled: document.getElementById('s-sn').checked }).eq('id', 1).select().single());
+      toast('Settings saved.'); render();
+    });
+    document.querySelectorAll('[data-active]').forEach(c => c.onchange = busy(async () => { const row = await must(sb.from('places').update({ active: c.checked }).eq('id', c.dataset.active).select().single()); S.places = S.places.map(p => p.id === row.id ? row : p); }));
+    const t = document.getElementById('testSnark'); if (t) t.onclick = () => snark('purchase', true);
+    document.getElementById('signOut').onclick = async () => { await sb.auth.signOut(); };
+  },
+  import() {
+    document.getElementById('wb').onchange = busy(async e => {
+      const f = e.target.files[0]; if (!f) return;
+      const out = document.getElementById('impOut'); out.innerHTML = '<p class="rs">Reading…</p>';
+      const mod = await import('./import.js');
+      const plan = await mod.readWorkbook(f, { prefixOf, items: S.items });
+      out.innerHTML = mod.previewHtml(plan, esc, money) + '<button class="btn" id="runImport">Import</button>';
+      document.getElementById('runImport').onclick = busy(async () => {
+        out.querySelector('#runImport').textContent = 'Importing…';
+        const res = await mod.runImport(plan, sb, must, S.items);
+        await loadAll(); out.innerHTML = `<div class="sum"><b>Done.</b> ${res.inserted} items added, ${res.updated} updated, ${res.sales} sales added.</div>` + mod.previewHtml(plan, esc, money, true);
+        snark('purchase', true);
+      });
+    });
+  }
+};
+
+async function stevesWarning() {
+  document.getElementById('modalText').textContent = 'Moving antiques to Steve’s house is ill-advised. Steve has a dog, two left hands and no idea what sancai means. Steve accepts no liability.';
+  document.body.classList.remove('flash'); void document.body.offsetWidth; document.body.classList.add('flash');
+  const m = document.getElementById('modal'); m.classList.add('on');
+  return new Promise(res => {
+    document.getElementById('modalNo').onclick = () => { m.classList.remove('on'); res(false); };
+    document.getElementById('modalYes').onclick = () => { m.classList.remove('on'); res(true); };
+  });
+}
+
+function wireForm(i) {
+  const ft = document.getElementById('ft');
+  const hint = () => {
+    const t = ft.value.trim().toUpperCase(), p = prefixOf(t) || (t.match(/^[A-Z]+/) || [''])[0];
+    const dup = S.items.some(x => x.tag_no.toUpperCase() === t && x.id !== i?.id);
+    const used = S.items.filter(x => x.prefix === p && p).map(x => x.tag_no).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    document.getElementById('tagHint').innerHTML = dup ? `<span class="neg">${esc(t)} already exists.</span>` : used.length ? `Last ${esc(p)} used: ${esc(used[used.length - 1])}` : p ? `No ${esc(p)} items yet${prefixOf(t) ? '' : ' (new prefix)'}` : '&nbsp;';
+  };
+  ft.oninput = hint; hint();
+  ['fp', 'fr', 'fs', 'fpct', 'fl'].forEach(id => { const el = document.getElementById(id); if (el) el.oninput = updateList; });
+  document.querySelectorAll('[data-pm]').forEach(b => b.onclick = () => { S.priceMode = b.dataset.pm; document.querySelectorAll('[data-pm]').forEach(x => x.setAttribute('aria-pressed', x === b)); document.getElementById('pctWrap').hidden = S.priceMode !== 'percent'; document.getElementById('fixWrap').hidden = S.priceMode !== 'fixed'; updateList(); });
+  updateList();
+  const ph = document.getElementById('ph');
+  if (ph) ph.onchange = () => { const f = ph.files[0]; if (!f) return; S.newPhoto = { file: f, url: URL.createObjectURL(f) }; const l = ph.closest('label'); l.querySelector('img')?.remove(); l.firstChild.nodeType === 3 && (l.firstChild.textContent = ''); l.insertAdjacentHTML('afterbegin', `<img src="${S.newPhoto.url}" alt="New photo">`); };
+  document.getElementById('saveItem').onclick = busy(async () => {
+    const err = document.getElementById('formErr'); err.textContent = '';
+    const tag = ft.value.trim().toUpperCase(), title = val('fn').trim();
+    if (!tag || !title) return err.textContent = 'Tag number and short name are needed.';
+    if (S.items.some(x => x.tag_no.toUpperCase() === tag && x.id !== i?.id)) return err.textContent = `${tag} already exists.`;
+    const c = computeList();
+    const row = { tag_no: tag, prefix: prefixOf(tag), title, source: val('fsrc') || null, description: val('fd') || null, purchase_price: num(val('fp')), repair_cost: num(val('fr')), shipping_cost: num(val('fs')), purchase_date: val('fdate') || null, list_price: c.list, price_mode: S.priceMode, price_pct: S.priceMode === 'fixed' ? null : c.pct };
+    if (i) { await must(sb.from('items').update(row).eq('id', i.id)); await refreshItem(i.id); toast('Saved.'); return go('item'); }
+    Object.assign(row, { location: val('fw') || HOARD, needs_tag: document.getElementById('fneedtag').checked });
+    const saved = await must(sb.from('items').insert(row).select().single());
+    S.items.push(saved);
+    if (S.newPhoto) { toast('Uploading photo…'); await addPhoto(saved.id, S.newPhoto.file); }
+    S.newPhoto = null; S.priceMode = 'default'; toast(`${tag} saved.`); snark('purchase'); go('item', { item: saved.id });
+  });
+}
+
+function busy(fn) { return async e => { const b = e?.currentTarget; if (b?.dataset?.busy) return; if (b?.dataset) b.dataset.busy = 1; try { await fn(e); } catch (x) { showError(x); } finally { if (b?.dataset) delete b.dataset.busy; } }; }
+
+async function downloadExcel() {
+  const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
+  const [sales, expenses, log] = await Promise.all([fetchAll('sales'), fetchAll('expenses'), must(sb.from('change_log').select('at,table_name,action,row_id,old_values,new_values').order('at', { ascending: false }).limit(5000))]);
+  const byId = Object.fromEntries(S.items.map(i => [i.id, i]));
+  const items = S.items.slice().sort((a, b) => a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true })).map(i => ({ LOC: i.location, 'INV#': i.tag_no, 'Pur.Date': i.purchase_date, Description: i.title + (i.description ? ', ' + i.description : ''), 'K Goods': num(i.purchase_price), Repair: num(i.repair_cost), SHIPPING: num(i.shipping_cost), 'All-in cost': num(i.all_in_cost), List: i.list_price, Status: STATUS[i.status], 'Needs tag': i.needs_tag ? 'Yes' : '', 'Out for repair': i.out_for_repair ? 'Yes' : '', Source: i.source, Notes: i.notes }));
+  const sl = sales.map(s => ({ 'INV#': byId[s.item_id]?.tag_no, Description: byId[s.item_id]?.title, 'SOLD/DATE': s.sale_date, 'K Goods': num(byId[s.item_id]?.purchase_price), Repair: num(byId[s.item_id]?.repair_cost), SHIPPING: num(byId[s.item_id]?.shipping_cost), 'Sold for $': num(s.sale_price), Comm: num(s.nb_fee) + num(s.extra_comm), 'CC CHARGE': num(s.card_fee), 'Net Check': num(s.net), 'Profit after all-in cost': Math.round((num(s.net) - num(byId[s.item_id]?.all_in_cost)) * 100) / 100, Paid: s.paid ? 'Yes' : 'No', Buyer: s.buyer }));
+  const ex = expenses.map(e => ({ Date: e.spent_on, Category: e.category, Amount: num(e.amount), 'Paid to': e.vendor, Note: e.note }));
+  const lg = log.map(l => ({ When: l.at, Table: l.table_name, Action: l.action, Record: l.row_id, Before: l.old_values ? JSON.stringify(l.old_values) : '', After: l.new_values ? JSON.stringify(l.new_values) : '' }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(items), 'Items');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sl), 'Sales');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ex), 'Expenses');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lg), 'Change log');
+  XLSX.writeFile(wb, `Old Shit ${today()}.xlsx`);
+}
+
+// ---------- global events ----------
+document.addEventListener('click', e => {
+  const b = e.target.closest('button,[data-i]'); if (!b) return;
+  if (b.dataset.i) return go('item', { item: b.dataset.i });
+  if (b.dataset.f) { S.filter = S.filter === b.dataset.f ? '' : b.dataset.f; return render(); }
+  if (b.id === 'showSold') { S.showSold = !S.showSold; return render(); }
+  if (b.dataset.go) { if (b.dataset.go === 'add') { S.newPhoto = null; S.priceMode = 'default'; } go(b.dataset.go); }
+});
+let qTimer;
+document.addEventListener('input', e => { if (e.target.id === 'q') { S.q = e.target.value; clearTimeout(qTimer); qTimer = setTimeout(() => { S.focusSearch = true; render(); }, 120); } });
+
+// ---------- start ----------
+sb.auth.onAuthStateChange(async (_ev, session) => {
+  const was = !!S.session; S.session = session;
+  if (!session) { S.items = []; return go('login'); }
+  if (was) return;
+  try { await loadAll(); } catch (e) { $main.innerHTML = `<h1>Old Shit</h1><p class="err">Could not load: ${esc(e.message)}</p><p class="rs">If this is a new login, it may not have been added as a member yet.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut(); return; }
+  if (!S.role) { $main.innerHTML = `<h1>Not set up yet</h1><p class="rs">This login works but has not been added to the app. Ask Steve.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut(); return; }
+  go('find');
+});
