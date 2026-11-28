@@ -96,6 +96,62 @@
     {
       "event": "purchase",
       "text": "Rust doesn't actually cause lockjaw. The dirt on this thing might, though."
+    },
+    {
+      "event": "purchase",
+      "text": "Steve has measured the house. It does not fit. Neither did the last one."
+    },
+    {
+      "event": "purchase",
+      "text": "Somewhere an estate sale is celebrating."
+    },
+    {
+      "event": "purchase",
+      "text": "Steve ran the numbers. Steve is returning his MBA degree."
+    },
+    {
+      "event": "purchase",
+      "text": "Bold choice. Steve assumes the receipt was also bold."
+    },
+    {
+      "event": "purchase",
+      "text": "Is this an antique, or did someone's garage finally win?"
+    },
+    {
+      "event": "purchase",
+      "text": "Steve has added this to the list of things the grandkids will have to explain."
+    },
+    {
+      "event": "sale",
+      "text": "Someone actually paid money for this? Steve is reconsidering everything."
+    },
+    {
+      "event": "sale",
+      "text": "Sold! Steve demands to know the buyer's name, for science."
+    },
+    {
+      "event": "repair",
+      "text": "Paying to fix it. Bold. It's been broken since the Coolidge administration."
+    },
+    {
+      "event": "repair",
+      "text": "Your repairer sends their thanks. Their boat payment is covered."
+    },
+    {
+      "event": "move",
+      "text": "The item has been relocated. Its value has not."
+    },
+    {
+      "event": "storage",
+      "text": "The storage unit called. It's running out of room and patience."
+    },
+    {
+      "event": "any",
+      "text": "Steve has been asked to stop commenting. Steve has declined."
+    },
+    {
+      "event": "any",
+      "text": "This message brought to you by your favorite son-in-law. You're welcome."
     }
   ]
 }
