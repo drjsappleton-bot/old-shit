@@ -1,0 +1,26 @@
+# Emails an Excel backup of Old Shit. Runs every Monday and sends only when
+# the app's Settings say a backup is due (weekly, every 2 weeks, monthly or
+# off). "Run workflow" by hand sends one right away.
+# Nothing from the data is printed to the log: this repository is public.
+name: Backup email
+on:
+  schedule:
+    - cron: '23 14 * * 1'
+  workflow_dispatch:
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet openpyxl==3.1.5
+      - name: Build and send the backup
+        env:
+          SUPABASE_URL: https://lnbvgrlkyyxiahvnufku.supabase.co
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+        run: python scripts/backup_email.py

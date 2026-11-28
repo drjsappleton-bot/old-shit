@@ -28,7 +28,7 @@ const ICONS = {
 const TABS = [['find', 'Find'], ['add', 'Add'], ['checks', 'Checks'], ['expenses', 'Expenses'], ['records', 'Records'], ['settings', 'Settings']];
 
 // ---------- state ----------
-const S = { view: 'find', q: '', filter: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null };
+const S = { view: 'find', q: '', filter: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: JSON.parse(localStorage.getItem('tagQueue') || '[]') };
 
 const prefixOf = tag => {
   const t = String(tag || '').toUpperCase().trim();
@@ -117,7 +117,7 @@ async function addPhoto(itemId, file) {
 // ---------- rendering ----------
 const flags = i => [i.needs_tag && '<span class="flag f-tag">Needs tag</span>', i.out_for_repair && '<span class="flag f-rep">Out for repair</span>', i.status === 'sold_awaiting_payment' && '<span class="flag f-pay">Waiting on payment</span>'].filter(Boolean).join('');
 const thumb = i => { const p = (S.photos[i.id] || [])[0]; const pre = i.prefix || '?'; return `<div class="th" style="background:${CAT_COLORS[pre] || '#555'}">${p && S.urls[p] ? `<img src="${esc(S.urls[p])}" alt="">` : esc(pre)}</div>`; };
-const tabFor = v => ({ item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
+const tabFor = v => ({ tags: 'find', item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
 
 function render() {
   $tabs.hidden = !S.session;
@@ -173,7 +173,7 @@ const V = {
     ${i.description ? `<div class="rs">${esc(i.description)}</div>` : ''}<div style="margin-top:8px">${flags(i)}</div>
     <div class="pricetag"><div><div class="lbl">Sticker</div><div class="big">${i.list_price != null ? money(i.list_price) : '—'}</div></div><div><div class="lbl">All-in cost</div><div class="big">${money(i.all_in_cost)}</div></div><div style="grid-column:1/-1" class="lbl">Breaks even after the ${num(S.settings.nb_fee_pct)}% Nick Brock fee at ${money(breakEven(i))}</div></div>
     <dl class="kv"><dt>K Goods</dt><dd>${money(i.purchase_price)}</dd><dt>Repair</dt><dd>${money(i.repair_cost)}</dd><dt>Shipping</dt><dd>${money(i.shipping_cost)}</dd><dt>Bought</dt><dd>${esc(fmtDate(i.purchase_date)) || '—'}</dd><dt>Source</dt><dd>${esc(i.source || '—')}</dd><dt>Where</dt><dd>${esc(i.location)}</dd><dt>Status</dt><dd>${esc(STATUS[i.status])}</dd></dl>
-    ${i.needs_tag ? `<button class="btn alt" id="tagDone">Tag is made</button>` : ''}
+    <div class="btns"><button class="btn alt" id="printTag">Price tag</button>${i.needs_tag ? `<button class="btn alt" id="tagDone">Tag is made</button>` : '<span></span>'}</div>
     ${open ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair with ${esc(open.repairer)}</b><dl class="kv"><dt>Sent</dt><dd>${esc(fmtDate(open.sent_date))}</dd><dt>Estimate</dt><dd>${open.estimate != null ? money(open.estimate) : 'Not known'}</dd>${open.work ? `<dt>Work</dt><dd>${esc(open.work)}</dd>` : ''}</dl><button class="btn" data-go="back">Mark repaired</button></div>`
       : ON_HAND.includes(i.status) ? `<div class="btns"><button class="btn alt" data-go="move">Move</button><button class="btn alt" data-go="send">Send for repair</button></div>` : ''}
     <div class="btns"><button class="btn alt" data-go="edit">Edit</button>${['in_stock', 'on_hold'].includes(i.status) ? `<button class="btn" data-go="sold">Mark sold</button>` : '<span></span>'}</div>
@@ -219,6 +219,24 @@ const V = {
     <div class="sum"><dl class="kv"><dt>Repair so far</dt><dd>${money(i.repair_cost)}</dd><dt>This repair</dt><dd id="bthis">${money(num(r.estimate))}</dd><dt class="total">All-in cost after</dt><dd class="total" id="ball">${money(num(i.all_in_cost) + num(r.estimate))}</dd></dl></div>
     <button class="btn" id="doBack">Mark repaired</button>`;
   },
+  tags() {
+    S.tagQueue = S.tagQueue.filter(id => itemById(id));
+    const size = TAG_SIZES[localStorage.getItem('tagSize') || '4x3'];
+    const needing = S.items.filter(i => i.needs_tag && ON_HAND.includes(i.status) && !S.tagQueue.includes(i.id));
+    return `<button class="back" data-go="find">‹ Find</button><h1>Price tags</h1>
+    ${tip('tags', `<ol><li>Each item you tap <b>Price tag</b> on is added here. Add the ones that need a tag with the button below.</li><li>Check the wording on each tag. Changes are saved to the item, so next time it’s ready.</li><li>Tap <b>Print</b>. Print on card stock and cut along the dotted lines.</li></ol>`)}
+    <div class="field"><label for="tsz">Tag size</label><select id="tsz">${Object.entries(TAG_SIZES).map(([k, v]) => `<option value="${k}" ${size === v ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
+    ${needing.length ? `<button class="btn alt" id="addNeeding">Add all ${needing.length} that need a tag</button>` : ''}
+    ${S.tagQueue.length ? S.tagQueue.map(id => { const i = itemById(id), t = tagFields(i); return `<div class="sum">
+      <div class="tagwrap">${tagHtml(t, size)}</div>
+      <details><summary class="rs">Change the wording</summary>
+      <div class="field"><label for="tb-${id}">Description</label><textarea id="tb-${id}" data-tf="tag_blurb" data-id="${id}" rows="4">${esc(t.blurb)}</textarea></div>
+      <div class="two"><div class="field"><label for="td-${id}">Size</label><input id="td-${id}" data-tf="dimensions" data-id="${id}" value="${esc(t.dims)}" placeholder='17"h x 27"w x 8"d'></div>
+      <div class="field"><label for="tp-${id}">Price is</label><select id="tp-${id}" data-tf="tag_price_note" data-id="${id}">${['', 'each', 'the pair', 'the set'].map(o => `<option value="${o}" ${t.note === o ? 'selected' : ''}>${o || 'just the price'}</option>`).join('')}</select></div></div>
+      <div class="field"><label for="tc-${id}">Code</label><input id="tc-${id}" data-tf="tag_code" data-id="${id}" value="${esc(t.code)}"></div></details>
+      <button class="btn alt sm" data-unq="${id}">Take off this sheet</button></div>`; }).join('') : '<p class="empty">No tags yet. Open an item and tap Price tag.</p>'}
+    ${S.tagQueue.length ? `<button class="btn" id="doPrint">Print ${S.tagQueue.length} tag${S.tagQueue.length > 1 ? 's' : ''}</button><button class="btn alt" id="tagsDone">They’re printed: mark these as tagged</button>` : ''}`;
+  },
   async checks() {
     const [sales, checks] = await Promise.all([
       must(sb.from('sales').select('*').eq('paid', false).order('sale_date')),
@@ -252,7 +270,7 @@ const V = {
     const onHand = S.items.filter(i => ON_HAND.includes(i.status));
     return `<h1>Records</h1><div class="sum"><dl class="kv"><dt>Items on hand</dt><dd>${onHand.length}</dd><dt>Their all-in cost</dt><dd>${money(onHand.reduce((a, i) => a + num(i.all_in_cost), 0))}</dd><dt>Their sticker prices</dt><dd>${money(onHand.reduce((a, i) => a + num(i.list_price), 0))}</dd></dl></div>
     <button class="btn" id="dlExcel">Download Excel now</button>
-    <div class="sum"><dl class="kv"><dt>Backup email</dt><dd>${esc(S.settings.backup_frequency)}</dd></dl><div class="rs">Automatic emailing is being set up next. Until then, use Download Excel.</div></div>
+    <div class="sum"><dl class="kv"><dt>Backup email</dt><dd>${S.settings.backup_frequency === 'off' ? 'Off' : esc({ weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly' }[S.settings.backup_frequency])}</dd><dt>Sent to</dt><dd>${esc(S.settings.backup_email || 'not set')}</dd><dt>Last sent</dt><dd>${S.settings.last_backup_at ? esc(fmtDate(S.settings.last_backup_at.slice(0, 10))) : 'not yet'}</dd></dl><div class="rs">The backup goes out on Monday mornings when it’s due, as an Excel file. Download Excel gives you one any time.</div></div>
     <h2>Latest changes</h2>${log.map(historyLine).join('')}`;
   },
   settings() {
@@ -262,6 +280,7 @@ const V = {
     <h2>Pricing</h2><div class="two"><div class="field"><label for="s-mk">Default markup %</label><input id="s-mk" inputmode="decimal" value="${num(s.default_markup_pct)}"></div><div class="field"><label for="s-nb">Nick Brock fee %</label><input id="s-nb" inputmode="decimal" value="${num(s.nb_fee_pct)}"></div></div>
     <h2>Booth</h2><div class="field"><label for="s-rent">Monthly booth rent $</label><input id="s-rent" inputmode="decimal" value="${num(s.monthly_rent)}"></div>
     <h2>Backups</h2><div class="field"><label for="s-fq">Email a backup</label><select id="s-fq">${[['weekly', 'Weekly'], ['biweekly', 'Every 2 weeks'], ['monthly', 'Monthly'], ['off', 'Off']].map(([v, t]) => `<option value="${v}" ${s.backup_frequency === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div class="field"><label for="s-be">Send backups to</label><input id="s-be" type="email" value="${esc(s.backup_email || '')}"></div>
     <h2>Steve</h2><label class="chk" style="grid-template-columns:minmax(0,1fr) auto"><span>Steve’s commentary<br><span class="rs">${s.snark_enabled ? 'On. He has opinions.' : 'Off. Steve has been silenced.'}</span></span><input type="checkbox" id="s-sn" ${s.snark_enabled ? 'checked' : ''}></label>
     <h2>Help</h2><label class="chk" style="grid-template-columns:minmax(0,1fr) auto"><span>Show how-to tips<br><span class="rs">Step-by-step help on screens like the check stub.</span></span><input type="checkbox" id="s-tips" ${s.show_tips ? 'checked' : ''}></label>
     <button class="btn" id="saveSettings">Save settings</button>
@@ -387,7 +406,32 @@ const after = {
   item() {
     const i = itemById(S.item);
     document.getElementById('morePh').onchange = busy(async e => { const f = e.target.files[0]; if (!f) return; toast('Uploading photo…'); await addPhoto(i.id, f); toast('Photo added.'); render(); });
+    document.getElementById('printTag').onclick = () => { if (!S.tagQueue.includes(i.id)) S.tagQueue.push(i.id); saveQueue(); go('tags'); };
     const td = document.getElementById('tagDone'); if (td) td.onclick = busy(async () => { await must(sb.from('items').update({ needs_tag: false }).eq('id', i.id)); await refreshItem(i.id); render(); });
+  },
+  tags() {
+    wireTips();
+    document.getElementById('tsz').onchange = e => { localStorage.setItem('tagSize', e.target.value); render(); };
+    const add = document.getElementById('addNeeding'); if (add) add.onclick = () => { S.items.filter(i => i.needs_tag && ON_HAND.includes(i.status)).forEach(i => S.tagQueue.includes(i.id) || S.tagQueue.push(i.id)); saveQueue(); render(); };
+    document.querySelectorAll('[data-unq]').forEach(b => b.onclick = () => { S.tagQueue = S.tagQueue.filter(x => x !== b.dataset.unq); saveQueue(); render(); });
+    document.querySelectorAll('[data-tf]').forEach(f => f.onchange = busy(async () => {
+      const v = f.value.trim(), i = itemById(f.dataset.id), field = f.dataset.tf;
+      const def = { tag_blurb: defaultBlurb(i), tag_code: defaultCode(i) }[field];
+      await must(sb.from('items').update({ [field]: v && v !== def ? v : null }).eq('id', i.id)); await refreshItem(i.id);
+      const open = f.closest('details'); render(); if (open) setTimeout(() => document.getElementById(f.id)?.closest('details')?.setAttribute('open', ''), 50);
+    }));
+    fitTags(document);
+    const pr = document.getElementById('doPrint'); if (pr) pr.onclick = () => {
+      const size = TAG_SIZES[localStorage.getItem('tagSize') || '4x3'];
+      let area = document.getElementById('printArea'); if (!area) { area = document.createElement('div'); area.id = 'printArea'; document.body.append(area); }
+      area.innerHTML = `<div class="tagsheet" style="grid-template-columns:repeat(${size.cols},${size.w}in)">${S.tagQueue.map(id => tagHtml(tagFields(itemById(id)), size)).join('')}</div>`;
+      area.style.cssText = 'display:block;position:absolute;left:-9999px;top:0'; fitTags(area); area.style.cssText = '';
+      window.print();
+    };
+    const dn = document.getElementById('tagsDone'); if (dn) dn.onclick = busy(async () => {
+      for (const id of S.tagQueue) if (itemById(id)?.needs_tag) { await must(sb.from('items').update({ needs_tag: false }).eq('id', id)); await refreshItem(id); }
+      S.tagQueue = []; saveQueue(); toast('Marked as tagged.'); go('find');
+    });
   },
   checks() {
     wireStub();
@@ -422,7 +466,7 @@ const after = {
   records() { document.getElementById('dlExcel').onclick = busy(downloadExcel); },
   settings() {
     document.getElementById('saveSettings').onclick = busy(async () => {
-      S.settings = await must(sb.from('settings').update({ default_markup_pct: num(val('s-mk')), nb_fee_pct: num(val('s-nb')), monthly_rent: num(val('s-rent')), backup_frequency: val('s-fq'), snark_enabled: document.getElementById('s-sn').checked, show_tips: document.getElementById('s-tips').checked }).eq('id', 1).select().single());
+      S.settings = await must(sb.from('settings').update({ default_markup_pct: num(val('s-mk')), nb_fee_pct: num(val('s-nb')), monthly_rent: num(val('s-rent')), backup_frequency: val('s-fq'), backup_email: val('s-be').trim() || null, snark_enabled: document.getElementById('s-sn').checked, show_tips: document.getElementById('s-tips').checked }).eq('id', 1).select().single());
       if (S.settings.show_tips) Object.keys(localStorage).filter(k => k.startsWith('tip-')).forEach(k => localStorage.removeItem(k));
       toast('Settings saved.'); render();
     });
@@ -463,6 +507,26 @@ function stubPlan() {
     return { k, line: l, item, sale, state };
   });
 }
+// ---------- price tags ----------
+// Her printed tag: "Antiques Acquired", the description, the size, the price
+// and a code like KC-L123B-626 (tag number, then the month and year bought).
+const TAG_SIZES = {
+  '4x3': { w: 4, h: 3, cols: 2, label: '4 × 3 in, 6 to a page' },
+  '3.5x2': { w: 3.5, h: 2, cols: 2, label: '3.5 × 2 in (business card), 10 to a page' },
+  '5x3': { w: 5, h: 3, cols: 1, label: '5 × 3 in (index card), 3 to a page' }
+};
+const saveQueue = () => localStorage.setItem('tagQueue', JSON.stringify(S.tagQueue));
+const defaultBlurb = i => i.description || i.title;
+const defaultCode = i => { const d = i.purchase_date ? new Date(i.purchase_date + 'T12:00:00') : new Date(); return `KC-${i.tag_no}-${d.getMonth() + 1}${String(d.getFullYear()).slice(2)}`; };
+const tagFields = i => ({ blurb: i.tag_blurb || defaultBlurb(i), dims: i.dimensions || '', note: i.tag_price_note || '', code: i.tag_code || defaultCode(i), price: i.list_price });
+const tagHtml = (t, size) => `<div class="ptag" style="width:${size.w}in;height:${size.h}in"><div class="ptag-in">
+  <div class="ptag-h">Antiques Acquired</div><div class="ptag-b">${esc(t.blurb)}</div>${t.dims ? `<div class="ptag-d">${esc(t.dims)}</div>` : ''}
+  <div class="ptag-p">${t.price != null ? '$' + Math.round(num(t.price)).toLocaleString('en-US') : ''}${t.note ? ' ' + esc(t.note) : ''}</div><div class="ptag-c">${esc(t.code)}</div></div></div>`;
+// Shrink the writing on a tag until it fits.
+function fitTags(root) {
+  root.querySelectorAll('.ptag').forEach(tag => { const inn = tag.querySelector('.ptag-in'); let f = 17; inn.style.fontSize = f + 'px'; while (inn.scrollHeight > tag.clientHeight - 2 && f > 6) inn.style.fontSize = (f -= 0.5) + 'px'; });
+}
+
 // How-to tips: shown until she turns them off (synced through settings).
 // "Hide this tip" hides one tip on this device only.
 function tip(key, html) {
