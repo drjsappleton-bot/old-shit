@@ -6,6 +6,7 @@ grant delete on photos to authenticated;
 grant select on change_log, members to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 revoke all on all tables in schema public from anon;
+revoke truncate, trigger, references on all tables in schema public from authenticated;
 select table_name, string_agg(privilege_type, ', ' order by privilege_type) as granted
 from information_schema.role_table_grants where grantee = 'authenticated' and table_schema = 'public'
 group by table_name order by table_name;
