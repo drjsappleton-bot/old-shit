@@ -31,7 +31,7 @@ const ICONS = {
 const TABS = [['find', 'Home'], ['add', 'Add'], ['checks', 'Checks'], ['expenses', 'Expenses'], ['records', 'Records'], ['settings', 'Settings']];
 
 // ---------- state ----------
-const S = { view: 'find', q: '', filter: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: JSON.parse(localStorage.getItem('tagQueue') || '[]') };
+const S = { view: 'find', q: '', filter: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: [] };
 
 const prefixOf = tag => {
   const t = String(tag || '').toUpperCase().trim();
@@ -253,7 +253,7 @@ const V = {
     const size = TAG_SIZES[localStorage.getItem('tagSize') || '4x3'];
     const needing = S.items.filter(i => i.needs_tag && ON_HAND.includes(i.status) && !S.tagQueue.includes(i.id));
     return `<h1>Price tags</h1>
-    ${tip('tags', `<ol><li>Each item you tap <b>Price tag</b> on is added here. Add the ones that need a tag with the button below.</li><li>Check the wording on each tag. Changes are saved to the item, so next time it’s ready.</li><li>Tap <b>Print</b>. Print on card stock and cut along the dotted lines.</li></ol>`)}
+    ${tip('tags', `<ol><li>This shows the tag for the item you opened. To print several at once, tap <b>Add all that need a tag</b>.</li><li>Check the wording on each tag. Changes are saved to the item, so next time it’s ready.</li><li>Tap <b>Print</b>. Print on card stock and cut along the dotted lines.</li></ol>`)}
     <div class="field"><label for="tsz">Tag size</label><select id="tsz">${Object.entries(TAG_SIZES).map(([k, v]) => `<option value="${k}" ${size === v ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
     ${needing.length ? `<button class="btn alt" id="addNeeding">Add all ${needing.length} that need a tag</button>` : ''}
     ${S.tagQueue.length ? S.tagQueue.map(id => { const i = itemById(id), t = tagFields(i); return `<div class="sum">
@@ -459,7 +459,7 @@ const after = {
   item() {
     const i = itemById(S.item);
     document.getElementById('morePh').onchange = busy(async e => { const f = e.target.files[0]; if (!f) return; toast('Uploading photo…'); await addPhoto(i.id, f); toast('Photo added.'); render(); });
-    document.getElementById('printTag').onclick = () => { if (!S.tagQueue.includes(i.id)) S.tagQueue.push(i.id); saveQueue(); go('tags'); };
+    document.getElementById('printTag').onclick = () => { S.tagQueue = [i.id]; go('tags'); };
     const td = document.getElementById('tagDone'); if (td) td.onclick = busy(async () => { await must(sb.from('items').update({ needs_tag: false }).eq('id', i.id)); await refreshItem(i.id); render(); });
   },
   tags() {
@@ -569,7 +569,7 @@ const TAG_SIZES = {
   '3.5x2': { w: 3.5, h: 2, cols: 2, label: '3.5 × 2 in (business card), 10 to a page' },
   '5x3': { w: 5, h: 3, cols: 1, label: '5 × 3 in (index card), 3 to a page' }
 };
-const saveQueue = () => localStorage.setItem('tagQueue', JSON.stringify(S.tagQueue));
+const saveQueue = () => {}; // the sheet starts fresh each time
 const defaultBlurb = i => i.description || i.title;
 const defaultCode = i => { const d = i.purchase_date ? new Date(i.purchase_date + 'T12:00:00') : new Date(); return `KC-${i.tag_no}-${d.getMonth() + 1}${String(d.getFullYear()).slice(2)}`; };
 const tagFields = i => ({ blurb: i.tag_blurb || defaultBlurb(i), dims: i.dimensions || '', note: i.tag_price_note || '', code: i.tag_code || defaultCode(i), price: i.list_price });
