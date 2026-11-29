@@ -49,7 +49,7 @@ function toast(text, steve = false) {
   t.classList.toggle('msg', !steve);
   t.querySelector('.face').style.display = steve ? '' : 'none';
   document.getElementById('toastText').textContent = text;
-  document.getElementById('toastOk').textContent = steve ? 'Ignore Steve' : 'OK';
+  document.getElementById('toastOk').textContent = steve ? 'Steve’s right. I understand.' : 'OK';
   t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), steve ? 8000 : 3500);
 }
 document.getElementById('toastOk').onclick = () => document.getElementById('toast').classList.remove('on');
