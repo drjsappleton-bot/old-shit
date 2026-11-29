@@ -647,7 +647,7 @@ const TAG_SIZES = {
 const saveQueue = () => {}; // the sheet starts fresh each time
 // What a customer may see. Her spreadsheet descriptions mix in private notes (what she paid, shipping,
 // repairer, where it came from, tag numbers), so the default tag text keeps only the descriptive parts.
-const PRIVATE_BIT = /\$|\bpaid\b|\bpd\b|\bcost\b|\bship|\bgift\b|\bhouse\b|\bmom\b|\bbought\b|\bfrom\s+(mom|dad|estate|auction|sale)|\b(ebay|auction|estate sale)\b|^\s*[A-Z]{1,3}\s*:|\b\d+\s*\/\s*\d*\s*BP\b|\bBP\b/i;
+const PRIVATE_BIT = /\$|\bnet\s*\/\s*k\b|^\s*net\s*$|\bpaid\b|\bpd\b|\bcost\b|\bship|\bgift\b|\bhouse\b|\bmom\b|\bbought\b|\bfrom\s+(mom|dad|estate|auction|sale)|\b(ebay|auction|estate sale)\b|^\s*[A-Z]{1,3}\s*:|\b\d+\s*\/\s*\d*\s*BP\b|\bBP\b/i;
 const privateTag = (seg, i) => { const t = seg.trim(); if (!t) return true;
   if (PRIVATE_BIT.test(t)) return true;
   if (/^[A-Z]{1,4}\d+[A-Z]?$/i.test(t)) return true; // another tag number, e.g. F125
@@ -663,7 +663,9 @@ const tagHtml = (t, size) => `<div class="ptag" style="width:${size.w}in;height:
   <div class="ptag-p">${t.price != null ? '$' + Math.round(num(t.price)).toLocaleString('en-US') : ''}${t.note ? ' ' + esc(t.note) : ''}</div><div class="ptag-c">${esc(t.code)}</div></div></div>`;
 // Shrink the writing on a tag until it fits.
 function fitTags(root) {
-  root.querySelectorAll('.ptag').forEach(tag => { const inn = tag.querySelector('.ptag-in'); let f = 17; inn.style.fontSize = f + 'px'; while (inn.scrollHeight > tag.clientHeight - 2 && f > 6) inn.style.fontSize = (f -= 0.5) + 'px'; });
+  root.querySelectorAll('.ptag').forEach(tag => { const inn = tag.querySelector('.ptag-in'); let f = 17; inn.style.fontSize = f + 'px'; const room = (tag.clientHeight - 2) * 0.85, b = tag.querySelector('.ptag-b');
+    const tall = () => [...inn.children].reduce((n, c) => n + c.scrollHeight, 0) * 1.15; // natural height incl. gaps
+    while ((tall() > room || (b && b.scrollHeight > b.clientHeight + 1)) && f > 6) inn.style.fontSize = (f -= 0.5) + 'px'; });
 }
 
 // How-to tips: shown until she turns them off (synced through settings).
