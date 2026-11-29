@@ -429,7 +429,8 @@ const after = {
       window.print();
     };
     const dn = document.getElementById('tagsDone'); if (dn) dn.onclick = busy(async () => {
-      for (const id of S.tagQueue) if (itemById(id)?.needs_tag) { await must(sb.from('items').update({ needs_tag: false }).eq('id', id)); await refreshItem(id); }
+      // Lock in the printed code so a reprint later shows the same one.
+      for (const id of S.tagQueue) { const i = itemById(id); if (!i) continue; const ch = {}; if (i.needs_tag) ch.needs_tag = false; if (!i.tag_code) ch.tag_code = defaultCode(i); if (Object.keys(ch).length) { await must(sb.from('items').update(ch).eq('id', id)); await refreshItem(id); } }
       S.tagQueue = []; saveQueue(); toast('Marked as tagged.'); go('find');
     });
   },
