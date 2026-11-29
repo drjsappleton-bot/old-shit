@@ -19,3 +19,8 @@ create trigger items_needs_tag_since before insert or update of needs_tag on ite
 
 -- When she expects a repair back. Past this date the repair flag turns bright red (otherwise after 60 days).
 alter table repairs add column if not exists expected_back date;
+
+-- "Delete item" in the app: hides the item but keeps the row and its history (nothing is ever hard-deleted).
+alter table items drop constraint if exists items_status_check;
+alter table items add constraint items_status_check check (status in
+  ('in_stock','on_hold','sold_awaiting_payment','sold_paid','returned','given_away','kept_personally','broken_lost','deleted'));

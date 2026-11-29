@@ -16,7 +16,7 @@ const val = id => document.getElementById(id)?.value ?? '';
 const fmtDate = d => d ? new Date(d + (d.length === 10 ? 'T12:00:00' : '')).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
 const HOARD = 'Karen’s Hoard', STEVES = 'Steve’s House';
 const ON_HAND = ['in_stock', 'on_hold', 'sold_awaiting_payment'];
-const STATUS = { in_stock: 'In stock', on_hold: 'On hold', sold_awaiting_payment: 'Sold, waiting on payment', sold_paid: 'Sold and paid', returned: 'Returned', given_away: 'Given away', kept_personally: 'Kept personally', broken_lost: 'Broken or lost' };
+const STATUS = { in_stock: 'In stock', on_hold: 'On hold', sold_awaiting_payment: 'Sold, waiting on payment', sold_paid: 'Sold and paid', returned: 'Returned', given_away: 'Given away', kept_personally: 'Kept personally', broken_lost: 'Broken or lost', deleted: 'Deleted' };
 const EXP_CATS = ['Booth rent', 'Storage units', 'Artnet', 'Supplies', 'Restoration', 'Round Top travel', 'Meals', 'Photography', 'Advertising', 'Shipping', 'Property tax', 'Other'];
 const CAT_COLORS = { A: '#8a3b5c', ARC: '#6b4f2a', C: '#1d4fa3', CC: '#2f6f8f', F: '#7a4a22', G: '#3f7a3a', L: '#b07a00', M: '#5a5f8f', MIS: '#555', MISC: '#555', P: '#9a3324', R: '#6a2c70', RLG: '#6a2c70', SS: '#7a7f88' };
 const ICONS = {
@@ -95,7 +95,7 @@ async function loadAll() {
   ]);
   S.openRepairs = {}; S.repairer = {}; S.expectedBack = {}; for (const r of repairs) { if (r.sent_date && !(S.openRepairs[r.item_id] > r.sent_date)) { S.openRepairs[r.item_id] = r.sent_date; S.repairer[r.item_id] = r.repairer; S.expectedBack[r.item_id] = r.expected_back; } else if (!S.repairer[r.item_id]) S.repairer[r.item_id] = r.repairer; }
   S.unpaidSince = {}; for (const x of unpaid) if (x.sale_date && !(S.unpaidSince[x.item_id] < x.sale_date)) S.unpaidSince[x.item_id] = x.sale_date;
-  Object.assign(S, { settings, categories, places, items });
+  Object.assign(S, { settings, categories, places, items: items.filter(i => i.status !== 'deleted') });
   S.loadedAt = Date.now();
   S.role = me[0]?.role || null;
   S.photos = {}; for (const p of photos) (S.photos[p.item_id] ||= []).push(p.path);
@@ -108,7 +108,8 @@ async function fetchAll(table, select = '*') {
 }
 async function refreshItem(id) {
   const row = await must(sb.from('items').select('*').eq('id', id).single());
-  const k = S.items.findIndex(i => i.id === id); if (k >= 0) S.items[k] = row; else S.items.push(row);
+  const k = S.items.findIndex(i => i.id === id);
+  if (row.status === 'deleted') { if (k >= 0) S.items.splice(k, 1); } else if (k >= 0) S.items[k] = row; else S.items.push(row);
   return row;
 }
 async function signed(paths) {
@@ -244,6 +245,7 @@ const V = {
     ${open ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair with ${esc(open.repairer)}</b><dl class="kv"><dt>Sent</dt><dd>${esc(fmtDate(open.sent_date))}</dd><dt>Estimate</dt><dd>${open.estimate != null ? money(open.estimate) : 'Not known'}</dd>${open.work ? `<dt>Work</dt><dd>${esc(open.work)}</dd>` : ''}</dl><button class="btn" data-go="back">Mark repaired</button></div>`
       : ON_HAND.includes(i.status) ? `<div class="btns"><button class="btn alt" data-go="move">Move</button><button class="btn alt" data-go="send">Send for repair</button></div>` : ''}
     <div class="btns"><button class="btn alt" data-go="edit">Edit</button>${['in_stock', 'on_hold'].includes(i.status) ? `<button class="btn" data-go="sold">Mark sold</button>` : '<span></span>'}</div>
+    <button class="btn alt danger" id="delItem">🗑 Delete item</button>
     ${i.notes ? `<h2>Notes</h2><div class="rs" style="white-space:pre-wrap">${esc(i.notes)}</div>` : ''}
     <h2>History</h2>${log.map(historyLine).join('') || '<div class="rs">No changes yet.</div>'}`;
   },
@@ -506,6 +508,12 @@ const after = {
     const i = itemById(S.item);
     document.getElementById('morePh').onchange = busy(async e => { const f = e.target.files[0]; if (!f) return; toast('Uploading photo…'); await addPhoto(i.id, f); toast('Photo added.'); render(); });
     document.getElementById('printTag').onclick = () => { S.tagQueue = [i.id]; go('tags'); };
+    document.getElementById('delItem').onclick = busy(async () => {
+      if (!await askBox('Delete this item?', `${i.tag_no} · ${i.title} will disappear from the app. Its history is kept in Records, so Steve can bring it back if this was a mistake.`, 'Delete it', 'Keep it')) return;
+      await must(sb.from('items').update({ status: 'deleted' }).eq('id', i.id));
+      S.items = S.items.filter(x => x.id !== i.id); S.tagQueue = S.tagQueue.filter(x => x !== i.id);
+      toast(`${i.tag_no} deleted.`); goHome();
+    });
     const td = document.getElementById('tagDone'); if (td) td.onclick = busy(async () => { await must(sb.from('items').update({ needs_tag: false }).eq('id', i.id)); await refreshItem(i.id); render(); });
   },
   tags() {

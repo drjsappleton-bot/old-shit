@@ -1,5 +1,5 @@
 // Caches the app shell so it opens fast. Data always comes live from Supabase.
-const V = 'old-shit-v40';
+const V = 'old-shit-v41';
 const SHELL = ['./', './index.html', './app.js', './config.js', './import.js', './stub.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './snark-lines.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k))))); self.clients.claim(); });
