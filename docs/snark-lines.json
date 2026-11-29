@@ -1,5 +1,5 @@
 {
-  "_note": "Steve's commentary. Shown after a save, never during a form, about 2 to 3 a week per device, and only if Settings has Steve's commentary on. 'event' says when a line can appear: purchase (new item saved), price_drop, sale, repair (send for repair or mark repaired), move (any move), storage (move to a storage unit; move lines can show too), any (any of these). Edit freely; no code changes needed.",
+  "_note": "Steve's commentary. Shown after a save, never during a form, about 2 to 3 a week per device, and only if Settings has Steve's commentary on. 'event' says when a line can appear: purchase, check (new item saved), price_drop, sale, repair (send for repair or mark repaired), move (any move), storage (move to a storage unit; move lines can show too), any (any of these). Edit freely; no code changes needed.",
   "lines": [
     {
       "event": "any",
@@ -152,6 +152,150 @@
     {
       "event": "any",
       "text": "This message brought to you by your favorite son-in-law. You're welcome."
+    },
+    {
+      "event": "purchase",
+      "text": "Steve has checked. This is not on any museum’s wish list."
+    },
+    {
+      "event": "purchase",
+      "text": "Another treasure. The house just sighed."
+    },
+    {
+      "event": "purchase",
+      "text": "Steve would like to formally request the address of whoever sold you this. Police may need to be involved."
+    },
+    {
+      "event": "purchase",
+      "text": "This was described as \"rare.\" So is common sense."
+    },
+    {
+      "event": "purchase",
+      "text": "Steve priced this as firewood. It’s still overpriced."
+    },
+    {
+      "event": "purchase",
+      "text": "Congratulations on your new dust collector."
+    },
+    {
+      "event": "purchase",
+      "text": "\"They don’t make them like this anymore.\" There may be a reason."
+    },
+    {
+      "event": "purchase",
+      "text": "Steve has opened a savings account for the next storage unit."
+    },
+    {
+      "event": "purchase",
+      "text": "The cats have been consulted. The cats are unimpressed."
+    },
+    {
+      "event": "purchase",
+      "text": "Steve is not saying it’s ugly. Steve is saying it’s brave."
+    },
+    {
+      "event": "purchase",
+      "text": "Is it an investment if it lives in a storage unit forever?"
+    },
+    {
+      "event": "purchase",
+      "text": "Somewhere, a 19th-century person is laughing that this got resold."
+    },
+    {
+      "event": "sale",
+      "text": "Gone to a good home. Or at least a different one."
+    },
+    {
+      "event": "sale",
+      "text": "Sold! The house has one less thing to dust."
+    },
+    {
+      "event": "sale",
+      "text": "Steve would like to apologize to whoever bought this."
+    },
+    {
+      "event": "sale",
+      "text": "A profit? Steve needs to sit down."
+    },
+    {
+      "event": "sale",
+      "text": "Proof that there’s a buyer for everything."
+    },
+    {
+      "event": "sale",
+      "text": "Sold. Steve is updating his opinion from \"never\" to \"occasionally.\""
+    },
+    {
+      "event": "check",
+      "text": "Nick Brock paid up. Try not to spend it all at the next estate sale."
+    },
+    {
+      "event": "check",
+      "text": "Money in the bank. Steve gives it 48 hours before it becomes a chair."
+    },
+    {
+      "event": "check",
+      "text": "Checks balanced to the penny. Steve is mildly frightened."
+    },
+    {
+      "event": "repair",
+      "text": "Fixing it makes it worth more. Steve has heard this before."
+    },
+    {
+      "event": "repair",
+      "text": "At this point the repairer should be named in the will."
+    },
+    {
+      "event": "repair",
+      "text": "Fun fact: repair bills are also antiques once they’re old enough."
+    },
+    {
+      "event": "repair",
+      "text": "It’s going in broken. Let’s hope it doesn’t come back more broken."
+    },
+    {
+      "event": "move",
+      "text": "A change of scenery won’t help its personality."
+    },
+    {
+      "event": "move",
+      "text": "Moved. It still looks like it did in the old spot."
+    },
+    {
+      "event": "move",
+      "text": "Nick Brock gets it now. Steve wishes them luck."
+    },
+    {
+      "event": "storage",
+      "text": "Out of sight, out of mind, out of $200 a month."
+    },
+    {
+      "event": "storage",
+      "text": "Storage: where antiques go to become older antiques."
+    },
+    {
+      "event": "storage",
+      "text": "The storage unit now has better furniture than Steve’s house."
+    },
+    {
+      "event": "any",
+      "text": "Steve would like it noted that he built this app and still doesn’t understand the inventory."
+    },
+    {
+      "event": "any",
+      "text": "Reminder: Steve is legally obligated to love you. The app is not."
+    },
+    {
+      "event": "any",
+      "text": "Today’s word of the day: \"declutter.\" Look it up."
+    },
+    {
+      "event": "any",
+      "text": "The app has detected high levels of mahogany. Proceed with caution."
+    },
+    {
+      "event": "any",
+      "text": "Steve built a database for this. He wants that on record."
     }
   ]
 }

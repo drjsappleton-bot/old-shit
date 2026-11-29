@@ -501,7 +501,7 @@ const after = {
       for (const id of ids) { const s = S.sales.find(x => x.id === id), f = S.check.fees[id];
         await must(sb.from('sales').update({ nb_fee_pct: f.nb, card_fee: f.cc, paid: true, check_id: chk.id }).eq('id', id));
         await must(sb.from('items').update({ status: 'sold_paid' }).eq('id', s.item_id)); await refreshItem(s.item_id); }
-      S.check = { ticked: {}, fees: {} }; toast(`Check closed. ${ids.length} sale${ids.length > 1 ? 's' : ''} marked paid.`); render();
+      S.check = { ticked: {}, fees: {} }; toast(`Check closed. ${ids.length} sale${ids.length > 1 ? 's' : ''} marked paid.`); snark('check'); render();
     });
   },
   expenses() {
@@ -667,7 +667,7 @@ function wireStub() {
       else await must(sb.from('sales').insert({ ...fields, item_id: r.item.id, sale_date: date, note: `Recorded from check ${checkNo ? '#' + checkNo : 'stub'}` }));
       await must(sb.from('items').update({ status: 'sold_paid' }).eq('id', r.item.id)); await refreshItem(r.item.id);
     }
-    S.stub = null; toast(`Check closed. ${plan.length} sale${plan.length > 1 ? 's' : ''} marked paid.`); snark('sale'); render();
+    S.stub = null; toast(`Check closed. ${plan.length} sale${plan.length > 1 ? 's' : ''} marked paid.`); snark('check'); render();
   });
 }
 
