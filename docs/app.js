@@ -949,8 +949,17 @@ async function onSession(session) {
 // Another device may have added or changed items. When the app comes back to the front, reload the list
 // (only on screens without a half-filled form, so nothing she is typing gets lost).
 const SAFE_TO_RELOAD = ['find', 'item', 'records'];
+// A home-screen app on iPhone stays open in the background for days, so it
+// keeps running old code after an update. When it comes back to the front on
+// a safe screen, check the published version and reload the page if it changed.
+const appVersion = () => fetch('sw.js', { cache: 'no-store' }).then(r => r.text()).then(t => (t.match(/old-shit-v\d+/) || [''])[0]).catch(() => '');
+let loadedVersion = '';
+appVersion().then(v => { loadedVersion = v; });
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState !== 'visible' || !S.session || !S.role || !SAFE_TO_RELOAD.includes(S.view)) return;
+  if (document.visibilityState !== 'visible' || !SAFE_TO_RELOAD.includes(S.view)) return;
+  const v = await appVersion();
+  if (v && loadedVersion && v !== loadedVersion) { location.reload(); return; }
+  if (!S.session || !S.role) return;
   if (Date.now() - (S.loadedAt || 0) < 30e3) return;
   try { await loadAll(); render(); } catch (e) { console.error(e); }
 });
