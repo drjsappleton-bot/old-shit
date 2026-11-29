@@ -17,6 +17,7 @@ create table if not exists archive.removed (
   table_name text not null,
   row_data jsonb not null
 );
+alter table archive.removed enable row level security;
 
 create or replace function go_live_cutoff() returns timestamptz
 language sql immutable as $$ select timestamptz '2026-11-28 23:01:00+00' $$;
