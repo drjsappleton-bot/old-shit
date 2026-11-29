@@ -83,14 +83,18 @@ function snark(event, force = false) {
 // ---------- data ----------
 async function must(p) { const { data, error } = await p; if (error) throw error; return data; }
 async function loadAll() {
-  const [settings, categories, places, items, photos, me] = await Promise.all([
+  const [settings, categories, places, items, photos, me, repairs, unpaid] = await Promise.all([
     must(sb.from('settings').select('*').eq('id', 1).single()),
     must(sb.from('categories').select('*')),
     must(sb.from('places').select('*').order('sort')),
     fetchAll('items'),
     must(sb.from('photos').select('id,item_id,path,sort').not('item_id', 'is', null).order('sort')),
-    must(sb.from('members').select('role').eq('user_id', S.session.user.id))
+    must(sb.from('members').select('role').eq('user_id', S.session.user.id)),
+    must(sb.from('repairs').select('item_id,sent_date').is('returned_date', null)),
+    must(sb.from('sales').select('item_id,sale_date').eq('paid', false))
   ]);
+  S.openRepairs = {}; for (const r of repairs) if (r.sent_date && !(S.openRepairs[r.item_id] > r.sent_date)) S.openRepairs[r.item_id] = r.sent_date;
+  S.unpaidSince = {}; for (const x of unpaid) if (x.sale_date && !(S.unpaidSince[x.item_id] < x.sale_date)) S.unpaidSince[x.item_id] = x.sale_date;
   Object.assign(S, { settings, categories, places, items });
   S.role = me[0]?.role || null;
   S.photos = {}; for (const p of photos) (S.photos[p.item_id] ||= []).push(p.path);
@@ -129,7 +133,17 @@ async function addPhoto(itemId, file) {
 }
 
 // ---------- rendering ----------
-const flags = i => [i.needs_tag && '<span class="flag f-tag">Needs tag</span>', i.out_for_repair && '<span class="flag f-rep">Out for repair</span>', i.status === 'sold_awaiting_payment' && '<span class="flag f-pay">Waiting on payment</span>'].filter(Boolean).join('');
+// Days since a date string (YYYY-MM-DD), or null.
+const daysSince = d => d ? Math.floor((Date.now() - new Date(d + 'T12:00:00')) / 864e5) : null;
+// Flags turn louder once they have been waiting too long: repair over 60 days, payment or tag over 30.
+const flagAge = {
+  tag: i => daysSince(i.needs_tag_since),
+  rep: i => daysSince(S.openRepairs?.[i.id]),
+  pay: i => daysSince(S.unpaidSince?.[i.id])
+};
+const flag = (cls, label, days, limit) => days != null && days > limit
+  ? `<span class="flag ${cls} old">${label} · ${days} days</span>` : `<span class="flag ${cls}">${label}</span>`;
+const flags = i => [i.needs_tag && flag('f-tag', 'Needs tag', flagAge.tag(i), 30), i.out_for_repair && flag('f-rep', 'Out for repair', flagAge.rep(i), 60), i.status === 'sold_awaiting_payment' && flag('f-pay', 'Waiting on payment', flagAge.pay(i), 30)].filter(Boolean).join('');
 const thumb = i => { const p = (S.photos[i.id] || [])[0]; const pre = i.prefix || '?'; return `<div class="th" style="background:${CAT_COLORS[pre] || '#555'}">${p && S.urls[p] ? `<img src="${esc(S.urls[p])}" alt="">` : esc(pre)}</div>`; };
 const tabFor = v => ({ reset: 'settings', tags: 'find', item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
 
