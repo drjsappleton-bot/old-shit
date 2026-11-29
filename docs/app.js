@@ -96,6 +96,7 @@ async function loadAll() {
   S.openRepairs = {}; S.repairer = {}; S.expectedBack = {}; for (const r of repairs) { if (r.sent_date && !(S.openRepairs[r.item_id] > r.sent_date)) { S.openRepairs[r.item_id] = r.sent_date; S.repairer[r.item_id] = r.repairer; S.expectedBack[r.item_id] = r.expected_back; } else if (!S.repairer[r.item_id]) S.repairer[r.item_id] = r.repairer; }
   S.unpaidSince = {}; for (const x of unpaid) if (x.sale_date && !(S.unpaidSince[x.item_id] < x.sale_date)) S.unpaidSince[x.item_id] = x.sale_date;
   Object.assign(S, { settings, categories, places, items });
+  S.loadedAt = Date.now();
   S.role = me[0]?.role || null;
   S.photos = {}; for (const p of photos) (S.photos[p.item_id] ||= []).push(p.path);
 }
@@ -850,3 +851,12 @@ async function onSession(session) {
   if (!S.role) { $main.innerHTML = `<h1>Not set up yet</h1><p class="rs">This login works but has not been added to the app. Ask Steve.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut({ scope: 'local' }); return; }
   go('find');
 }
+
+// Another device may have added or changed items. When the app comes back to the front, reload the list
+// (only on screens without a half-filled form, so nothing she is typing gets lost).
+const SAFE_TO_RELOAD = ['find', 'item', 'records'];
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !S.session || !S.role || !SAFE_TO_RELOAD.includes(S.view)) return;
+  if (Date.now() - (S.loadedAt || 0) < 30e3) return;
+  try { await loadAll(); render(); } catch (e) { console.error(e); }
+});
