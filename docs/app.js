@@ -76,7 +76,7 @@ document.getElementById('toastNo').onclick = () => {
     <p>Your driver’s license has been revoked.</p>
     <p>A room is being prepared for you at a lovely home. The white jackets are being pressed.</p>
     <p>Your daughters have been alerted immediately.</p>
-    <p>This choice is not consistent with a grasp on humanity. Please accept that your children know best.</p>
+    <p>This choice is not consistent with a grasp on reality. Please accept that your children know best.</p>
     <p class="tap">Tap anywhere to return to the app.</p></div>`;
   v.onclick = () => v.remove(); document.body.append(v);
 };
