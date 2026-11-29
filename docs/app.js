@@ -156,7 +156,7 @@ const fullDesc = i => { const t = (i.title || '').trim(), d = (i.description || 
 const repairAt = i => S.repairer?.[i.id] || (i.location && !S.places.some(p => p.kind === 'place' && p.name === i.location) ? i.location : '');
 const flags = i => [i.needs_tag && flag('f-tag', 'Needs tag', flagAge.tag(i), 30), i.out_for_repair && flag('f-rep', (repairMismatch(i) ? '⚠️ ' : '') + 'Out for repair' + (repairAt(i) ? ' at ' + esc(repairAt(i)) : ''), flagAge.rep(i), repairLimit(i)), i.status === 'sold_awaiting_payment' && flag('f-pay', 'Waiting on payment', flagAge.pay(i), 30)].filter(Boolean).join('');
 const thumb = i => { const p = (S.photos[i.id] || [])[0]; const pre = i.prefix || '?'; return `<div class="th" style="background:${CAT_COLORS[pre] || '#555'}">${p && S.urls[p] ? `<img src="${esc(S.urls[p])}" alt="">` : esc(pre)}</div>`; };
-const tabFor = v => ({ reset: 'settings', tags: 'find', item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
+const tabFor = v => ({ reset: 'settings', canva: 'find', tags: 'find', item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
 
 function render() {
   $tabs.hidden = !S.session || S.view === 'reset';
@@ -226,6 +226,7 @@ const V = {
     if (!S.items.length) out += `<p class="empty">No items yet. Add one, or import her workbook from Settings.</p>`;
     else if (!list.length) out += `<p class="empty">Nothing matches. Try fewer words.</p>`;
     else if (list.length > shown.length) out += `<p class="rs">Showing the first ${shown.length} of ${list.length}. Type more to narrow it.</p>`;
+    out += `<button class="btn alt" data-go="canva" style="margin-top:18px">Canva test</button>`;
     return out;
   },
   async item() {
@@ -291,6 +292,17 @@ const V = {
     <div class="field"><label for="bw">Where it goes now</label><select id="bw">${pl.map(p => `<option>${esc(p.name)}</option>`).join('')}</select></div>
     <div class="sum"><dl class="kv"><dt>Repair so far</dt><dd>${money(i.repair_cost)}</dd><dt>This repair</dt><dd id="bthis">${money(num(r.estimate))}</dd><dt class="total">All-in cost after</dt><dd class="total" id="ball">${money(num(i.all_in_cost) + num(r.estimate))}</dd></dl></div>
     <button class="btn" id="doBack">Mark repaired</button>`;
+  },
+  canva() {
+    const size = TAG_SIZES[localStorage.getItem('tagSize') || '4x3'], pick = canvaItems();
+    return `<h1>Canva test</h1>
+    <p class="rs">Makes the same tags for Canva: same wording (private notes left off), price and code, at the size you pick.</p>
+    <div class="field"><label for="csz">Tag size</label><select id="csz">${Object.entries(TAG_SIZES).map(([k, v]) => `<option value="${k}" ${size === v ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
+    <div class="field"><label for="cwhich">Which items</label><select id="cwhich"><option value="tag" ${S.canvaWhich !== 'all' ? 'selected' : ''}>Items that need a tag (${canvaItems('tag').length})</option><option value="all" ${S.canvaWhich === 'all' ? 'selected' : ''}>Everything on hand (${canvaItems('all').length})</option></select></div>
+    <h2>1. One sample tag</h2><p class="rs">An exact-size picture of one tag (${size.w} × ${size.h} in). In Canva: Create a design → Custom size ${size.w} × ${size.h} in, then Uploads → upload this file and drag it on.</p>
+    <button class="btn alt" id="cvSvg" ${pick.length ? '' : 'disabled'}>Download sample tag${pick[0] ? ` (${esc(pick[0].tag_no)})` : ''}</button>
+    <h2>2. All the tags as a list</h2><p class="rs">For Canva’s Bulk Create: make one tag design in Canva, then Apps → Bulk create → Upload data and pick this file. Connect Description, Price and Code to the text boxes, and Canva makes one tag per row.</p>
+    <button class="btn alt" id="cvCsv" ${pick.length ? '' : 'disabled'}>Download list of ${pick.length} tag${pick.length === 1 ? '' : 's'} (CSV)</button>`;
   },
   tags() {
     S.tagQueue = S.tagQueue.filter(id => itemById(id));
@@ -520,6 +532,12 @@ const after = {
     });
     const td = document.getElementById('tagDone'); if (td) td.onclick = busy(async () => { await must(sb.from('items').update({ needs_tag: false }).eq('id', i.id)); await refreshItem(i.id); render(); });
   },
+  canva() {
+    document.getElementById('csz').onchange = e => { localStorage.setItem('tagSize', e.target.value); render(); };
+    document.getElementById('cwhich').onchange = e => { S.canvaWhich = e.target.value; render(); };
+    const sv = document.getElementById('cvSvg'); if (sv) sv.onclick = () => { const i = canvaItems()[0]; if (i) download(`tag ${i.tag_no}.svg`, tagSvg(tagFields(i), TAG_SIZES[localStorage.getItem('tagSize') || '4x3']), 'image/svg+xml'); };
+    const cv = document.getElementById('cvCsv'); if (cv) cv.onclick = () => download(`tags for canva ${today()}.csv`, tagsCsv(canvaItems()), 'text/csv');
+  },
   tags() {
     wireTips();
     document.getElementById('tsz').onchange = e => { localStorage.setItem('tagSize', e.target.value); render(); };
@@ -661,6 +679,37 @@ const tagFields = i => ({ blurb: i.tag_blurb || defaultBlurb(i), dims: i.dimensi
 const tagHtml = (t, size) => `<div class="ptag" style="width:${size.w}in;height:${size.h}in"><div class="ptag-in">
   <div class="ptag-h">Antiques Acquired</div><div class="ptag-b">${esc(t.blurb)}</div>${t.dims ? `<div class="ptag-d">${esc(t.dims)}</div>` : ''}
   <div class="ptag-p">${t.price != null ? '$' + Math.round(num(t.price)).toLocaleString('en-US') : ''}${t.note ? ' ' + esc(t.note) : ''}</div><div class="ptag-c">${esc(t.code)}</div></div></div>`;
+// ----- Canva export -----
+const canvaItems = (w = S.canvaWhich) => S.items.filter(i => ON_HAND.includes(i.status) && (w === 'all' || i.needs_tag)).sort((a, b) => a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
+const priceText = t => (t.price != null ? '$' + Math.round(num(t.price)).toLocaleString('en-US') : '') + (t.note ? ' ' + t.note : '');
+function tagsCsv(items) {
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [['Tag', 'Description', 'Size', 'Price', 'Code']].concat(items.map(i => { const t = tagFields(i); return [i.tag_no, t.blurb, t.dims, priceText(t), t.code]; }));
+  return '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
+}
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type })), a = document.createElement('a');
+  a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+// One tag as an exact-size SVG (inches), laid out like the printed tag and shrunk until it fits.
+function tagSvg(t, size) {
+  const W = size.w * 96, H = size.h * 96, pad = 0.2 * 96, maxW = W - 2 * pad, ctx = document.createElement('canvas').getContext('2d');
+  const font = (px, bold) => `${bold ? 'bold ' : ''}${px}px Georgia, 'Times New Roman', serif`;
+  const wrap = (text, px, bold) => { ctx.font = font(px, bold); const out = []; let line = '';
+    for (const w of String(text).split(/\s+/).filter(Boolean)) { const tryL = line ? line + ' ' + w : w; if (ctx.measureText(tryL).width > maxW && line) { out.push(line); line = w; } else line = tryL; }
+    if (line) out.push(line); return out; };
+  let f = 17, blocks;
+  for (; f >= 6; f -= 0.5) {
+    blocks = [{ lines: ['ANTIQUES ACQUIRED'], px: f * 1.1, sp: 0.15 }, { lines: wrap(t.blurb, f), px: f, sp: 0.35 }];
+    if (t.dims) blocks.push({ lines: wrap(t.dims, f * 0.95), px: f * 0.95, sp: 0.35 });
+    blocks.push({ lines: [priceText(t)], px: f * 1.3, bold: true, sp: 0.6 }, { lines: [t.code], px: f * 0.85, sp: 0.2 });
+    const tall = blocks.reduce((n, b) => n + b.px * b.sp + b.lines.length * b.px * 1.3, 0);
+    if (tall <= (H - 2 * pad) * 0.9) break;
+  }
+  let y = pad, svg = '';
+  for (const b of blocks) { y += b.px * b.sp; for (const l of b.lines) { y += b.px * 1.3; svg += `<text x="${W / 2}" y="${(y - b.px * 0.3).toFixed(1)}" font-family="Georgia, 'Times New Roman', serif" font-size="${b.px.toFixed(1)}" ${b.bold ? 'font-weight="bold" ' : ''}${b.lines[0] === 'ANTIQUES ACQUIRED' ? 'letter-spacing="1.5" ' : ''}text-anchor="middle" fill="#111">${esc(l)}</text>`; } }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size.w}in" height="${size.h}in" viewBox="0 0 ${W} ${H}"><rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" fill="#fff" stroke="#999" stroke-dasharray="4 3"/>${svg}</svg>`;
+}
 // Shrink the writing on a tag until it fits.
 function fitTags(root) {
   root.querySelectorAll('.ptag').forEach(tag => { const inn = tag.querySelector('.ptag-in'); let f = 17; inn.style.fontSize = f + 'px'; const room = (tag.clientHeight - 2) * 0.85, b = tag.querySelector('.ptag-b');
