@@ -82,17 +82,27 @@ document.getElementById('toastNo').onclick = () => {
 };
 
 // Steve's commentary: about 2 to 3 a week on each device, only after a save.
-let SNARK = [];
-fetch('snark-lines.json').then(r => r.json()).then(j => SNARK = j.lines || []).catch(() => {});
+// On a buying trip (snark-lines.json "trips", local dates, inclusive) he comments
+// after every save, and about half his lines are about the trip.
+let SNARK = [], TRIPS = [];
+fetch('snark-lines.json').then(r => r.json()).then(j => { SNARK = j.lines || []; TRIPS = j.trips || []; }).catch(() => {});
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const onTrip = () => { const t = localDay(); return TRIPS.some(x => x.from <= t && t <= x.to); };
 function snark(event, force = false) {
   if (!S.settings?.snark_enabled && !force) return;
   let shown = []; try { shown = JSON.parse(localStorage.getItem('snarkShown') || '[]'); } catch {}
-  const now = Date.now(), week = shown.filter(t => now - t < 7 * 864e5);
-  if (!force && (week.length >= 3 || week.some(t => now - t < 864e5) || Math.random() > 0.25)) return;
-  const pool = SNARK.filter(l => l.event === event || l.event === 'any' || (event === 'storage' && l.event === 'move'));
+  const now = Date.now(), week = shown.filter(t => now - t < 7 * 864e5), trip = onTrip();
+  if (!force && !trip && (week.length >= 3 || week.some(t => now - t < 864e5) || Math.random() > 0.25)) return;
+  const fits = l => l.event === event || l.event === 'any' || (event === 'storage' && l.event === 'move');
+  const tripPool = trip ? SNARK.filter(l => l.event === 'trip') : [];
+  let pool = tripPool.length && Math.random() < 0.5 ? tripPool : SNARK.filter(fits);
+  // Don't repeat any of the last 20 lines while there are others to pick.
+  let recent = []; try { recent = JSON.parse(localStorage.getItem('snarkRecent') || '[]'); } catch {}
+  const fresh = pool.filter(l => !recent.includes(l.text)); if (fresh.length) pool = fresh;
   if (!pool.length) return;
-  setTimeout(() => toast(pool[Math.floor(Math.random() * pool.length)].text, true), 900);
-  try { localStorage.setItem('snarkShown', JSON.stringify([...week, now])); } catch {}
+  const line = pool[Math.floor(Math.random() * pool.length)].text;
+  setTimeout(() => toast(line, true), 900);
+  try { localStorage.setItem('snarkShown', JSON.stringify([...week, now])); localStorage.setItem('snarkRecent', JSON.stringify([line, ...recent].slice(0, 20))); } catch {}
 }
 
 // ---------- data ----------
@@ -392,7 +402,7 @@ const V = {
     <h2>Repairers</h2>${list('repairer')}
     <div class="two" style="align-items:end"><div class="field"><label for="newRepairer">New repairer</label><input id="newRepairer" placeholder="Name"></div><button class="btn alt" data-addplace="repairer" style="margin:10px 0">+ Add repairer</button></div>
     <div class="rs">Remove takes a name off every list. Items keep their history, and adding the same name again brings it back.</div>
-    ${S.role === 'developer' ? `<h2>Developer</h2><div class="btns"><button class="btn alt" data-go="import">Import workbook</button><button class="btn alt" id="testSnark">Test a Steve pop-up</button></div>` : ''}
+    ${S.role === 'developer' ? `<h2>Developer</h2><div class="btns"><button class="btn alt" data-go="import">Import workbook</button><button class="btn alt" id="testSnark">Test a Steve pop-up</button><button class="btn alt" id="testTrip">Test a trip pop-up</button></div>` : ''}
     <h2>Account</h2><button class="btn alt" id="signOut">Sign out of this device</button>`;
   },
   import() {
@@ -634,6 +644,7 @@ const after = {
       S.places = S.places.filter(p => p.id !== row.id).concat(row); toast(`${row.name} added.`); render();
     }));
     const t = document.getElementById('testSnark'); if (t) t.onclick = () => snark('purchase', true);
+    const tt = document.getElementById('testTrip'); if (tt) tt.onclick = () => { const p = SNARK.filter(l => l.event === 'trip'); if (p.length) toast(p[Math.floor(Math.random() * p.length)].text, true); };
     document.getElementById('signOut').onclick = async () => { await sb.auth.signOut({ scope: 'local' }); };
   },
   import() {

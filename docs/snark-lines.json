@@ -1,5 +1,5 @@
 {
-  "_note": "Steve's commentary. Shown after a save, never during a form, about 2 to 3 a week per device, and only if Settings has Steve's commentary on. 'event' says when a line can appear: purchase, check (new item saved), price_drop, sale, repair (send for repair or mark repaired), move (any move), storage (move to a storage unit; move lines can show too), any (any of these). Edit freely; no code changes needed.",
+  "_note": "Steve's commentary. Shown after a save, never during a form, about 2 to 3 a week per device, and only if Settings has Steve's commentary on. 'event' says when a line can appear: purchase, check (new item saved), price_drop, sale, repair (send for repair or mark repaired), move (any move), storage (move to a storage unit; move lines can show too), any (any of these). Edit freely; no code changes needed. 'trip' lines only show during a buying trip listed under 'trips' (dates are inclusive, local time). During a trip Steve comments after every save, not 2 to 3 a week, and about half his lines are trip lines.",
   "lines": [
     {
       "event": "any",
@@ -296,6 +296,61 @@
     {
       "event": "any",
       "text": "Steve built a database for this. He wants that on record."
+    },
+    {
+      "event": "trip",
+      "text": "Monece, Nicole: is this really what you drove all this way for?"
+    },
+    {
+      "event": "trip",
+      "text": "Steve has asked Monece and Nicole to confiscate the checkbook."
+    },
+    {
+      "event": "trip",
+      "text": "Nicole, please hold her purse until she calms down."
+    },
+    {
+      "event": "trip",
+      "text": "Monece, your inheritance just got a little dustier."
+    },
+    {
+      "event": "trip",
+      "text": "Steve wants to know which daughter approved this. Both are being held responsible."
+    },
+    {
+      "event": "trip",
+      "text": "Monece and Nicole were sent to supervise. Steve is disappointed in all three of you."
+    },
+    {
+      "event": "trip",
+      "text": "Does the car even have room for this? Someone may have to ride home on the roof. Nicole volunteers."
+    },
+    {
+      "event": "trip",
+      "text": "Congratulations, Monece and Nicole. You are now co-signers on this purchase."
+    },
+    {
+      "event": "trip",
+      "text": "New rule: no purchase without a signature from Monece AND Nicole."
+    },
+    {
+      "event": "trip",
+      "text": "Nicole, Monece: blink twice if she's buying everything again."
+    },
+    {
+      "event": "trip",
+      "text": "Road trip report: three women, one car, zero self-control."
+    },
+    {
+      "event": "trip",
+      "text": "Steve has started a pool on how much more fits in the car. Monece is losing."
+    }
+  ],
+  "trips": [
+    {
+      "from": "2027-01-07",
+      "to": "2027-01-08",
+      "who": "Monece and Nicole"
     }
   ]
 }
