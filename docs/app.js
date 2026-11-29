@@ -124,9 +124,24 @@ const tabFor = v => ({ reset: 'settings', tags: 'find', item: 'find', edit: 'fin
 function render() {
   $tabs.hidden = !S.session || S.view === 'reset';
   $tabs.innerHTML = TABS.map(([k, t]) => `<button data-go="${k}" aria-current="${tabFor(S.view) === k}"><svg viewBox="0 0 24 24">${ICONS[k]}</svg>${t}</button>`).join('');
-  Promise.resolve(V[S.view]()).then(html => { if (html != null) { $main.innerHTML = html; after[S.view]?.(); } }).catch(showError);
+  const bar = NO_BAR.includes(S.view) ? '' : `<div class="topbar">${S.hist.length ? '<button class="navb" id="navBack">‹ Back</button>' : '<span></span>'}${S.view === 'find' && !S.q && !S.filter ? '' : '<button class="navb" id="navHome">Home</button>'}</div>`;
+  Promise.resolve(V[S.view]()).then(html => { if (html != null) { $main.innerHTML = bar + html; after[S.view]?.(); } }).catch(showError);
 }
-function go(v, opts = {}) { Object.assign(S, opts); S.view = v; $main.scrollTop = 0; render(); }
+// Back and Home: a short trail of screens. Going to a screen already on the
+// trail (as after saving a form) cuts the trail back to it.
+S.hist = [];
+const NO_BAR = ['login', 'reset'];
+function go(v, opts = {}, { back = false } = {}) {
+  const from = { view: S.view, item: S.item };
+  Object.assign(S, opts);
+  if (!back && !NO_BAR.includes(from.view) && !NO_BAR.includes(v) && !(from.view === v && from.item === S.item)) {
+    const k = S.hist.findIndex(h => h.view === v && (v !== 'item' || h.item === S.item));
+    if (k >= 0) S.hist = S.hist.slice(0, k); else S.hist = [...S.hist, from].slice(-30);
+  }
+  S.view = v; $main.scrollTop = 0; window.scrollTo(0, 0); render();
+}
+function goBack() { const h = S.hist.pop(); if (!h) return goHome(); go(h.view, { item: h.item }, { back: true }); }
+function goHome() { document.activeElement?.blur?.(); S.hist = []; S.q = ''; S.filter = ''; go('find', {}, { back: true }); }
 function showError(e) { console.error(e); toast('Something went wrong: ' + (e.message || e)); }
 
 const V = {
@@ -178,7 +193,7 @@ const V = {
     ]);
     const open = repairs.find(r => !r.returned_date);
     S.openRepair = open || null;
-    return `<button class="back" data-go="find">‹ Find</button>
+    return `
     <div class="hero">${paths.length ? paths.map(p => `<img src="${esc(S.urls[p] || '')}" alt="Photo of ${esc(i.title)}">`).join('') : `<div class="ph" style="background:${CAT_COLORS[i.prefix] || '#555'}">${esc(i.tag_no)}</div>`}</div>
     <label class="btn alt" style="display:grid;place-items:center;margin-top:8px" for="morePh">+ Add photo<input id="morePh" type="file" accept="image/*" hidden></label>
     <h1 style="margin-top:14px">${esc(i.tag_no)} · ${esc(i.title)}</h1>
@@ -196,7 +211,7 @@ const V = {
   edit() { return itemForm(itemById(S.item)); },
   sold() {
     const i = itemById(S.item);
-    return `<button class="back" data-go="item">‹ ${esc(i.tag_no)}</button><h1>Mark sold</h1><div class="rs">${esc(i.tag_no)} · ${esc(i.title)}</div>
+    return `<h1>Mark sold</h1><div class="rs">${esc(i.tag_no)} · ${esc(i.title)}</div>
     <div class="two"><div class="field"><label for="sp">Sold for $</label><input id="sp" inputmode="decimal" value="${i.list_price ?? ''}"></div><div class="field"><label for="sd">Date</label><input id="sd" type="date" value="${today()}"></div></div>
     <div class="two"><div class="field"><label for="cc">CC charge $ (if known)</label><input id="cc" inputmode="decimal" placeholder="0"></div><div class="field"><label for="ex">Extra comm $</label><input id="ex" inputmode="decimal" placeholder="0"></div></div>
     <div class="field"><label for="buyer">Buyer (optional)</label><input id="buyer"></div>
@@ -206,7 +221,7 @@ const V = {
   },
   move() {
     const i = itemById(S.item), pl = S.places.filter(p => p.kind === 'place' && p.active && p.name !== STEVES);
-    return `<button class="back" data-go="item">‹ ${esc(i.tag_no)}</button><h1>Move item</h1><div class="rs">${esc(i.tag_no)} · now at ${esc(i.location)}</div>
+    return `<h1>Move item</h1><div class="rs">${esc(i.tag_no)} · now at ${esc(i.location)}</div>
     <div class="field"><label for="mvd">Date moved</label><input id="mvd" type="date" value="${today()}"></div>
     <div style="display:grid;gap:10px">${pl.map(p => `<button class="btn ${p.name === i.location ? '' : 'alt'}" data-mv="${esc(p.name)}">${esc(p.name)}</button>`).join('')}
     <div class="two"><input id="newPlace" class="field" style="margin:0;min-height:48px;border:1px solid var(--line);border-radius:12px;padding:0 12px;font:16px inherit;background:var(--bg);color:var(--ink)" placeholder="New place"><button class="btn alt" id="addPlace">+ Add a place</button></div>
@@ -215,7 +230,7 @@ const V = {
   },
   send() {
     const i = itemById(S.item), reps = S.places.filter(p => p.kind === 'repairer' && p.active);
-    return `<button class="back" data-go="item">‹ ${esc(i.tag_no)}</button><h1>Send for repair</h1><div class="rs">${esc(i.tag_no)} · ${esc(i.title)}</div>
+    return `<h1>Send for repair</h1><div class="rs">${esc(i.tag_no)} · ${esc(i.title)}</div>
     <div class="field"><label for="rr">Repairer</label><select id="rr">${reps.map(r => `<option>${esc(r.name)}</option>`).join('')}<option value="__add">+ Add a repairer…</option></select></div>
     <div class="field" id="newRepWrap" hidden><label for="newRep">New repairer</label><input id="newRep" placeholder="Name"></div>
     <div class="two"><div class="field"><label for="rd">Date sent</label><input id="rd" type="date" value="${today()}"></div><div class="field"><label for="re">Estimate $ (if known)</label><input id="re" inputmode="decimal" placeholder="Optional"></div></div>
@@ -225,7 +240,7 @@ const V = {
   back() {
     const i = itemById(S.item), r = S.openRepair; if (!r) return go('item');
     const pl = S.places.filter(p => p.kind === 'place' && p.active && p.name !== STEVES);
-    return `<button class="back" data-go="item">‹ ${esc(i.tag_no)}</button><h1>Mark repaired</h1><div class="rs">${esc(i.tag_no)} · back from ${esc(r.repairer)}</div>
+    return `<h1>Mark repaired</h1><div class="rs">${esc(i.tag_no)} · back from ${esc(r.repairer)}</div>
     <div class="two"><div class="field"><label for="bc">Final repair cost $</label><input id="bc" inputmode="decimal" value="${r.estimate ?? ''}"></div><div class="field"><label for="bd">Date back</label><input id="bd" type="date" value="${today()}"></div></div>
     <div class="field"><label for="bw">Where it goes now</label><select id="bw">${pl.map(p => `<option>${esc(p.name)}</option>`).join('')}</select></div>
     <div class="sum"><dl class="kv"><dt>Repair so far</dt><dd>${money(i.repair_cost)}</dd><dt>This repair</dt><dd id="bthis">${money(num(r.estimate))}</dd><dt class="total">All-in cost after</dt><dd class="total" id="ball">${money(num(i.all_in_cost) + num(r.estimate))}</dd></dl></div>
@@ -235,7 +250,7 @@ const V = {
     S.tagQueue = S.tagQueue.filter(id => itemById(id));
     const size = TAG_SIZES[localStorage.getItem('tagSize') || '4x3'];
     const needing = S.items.filter(i => i.needs_tag && ON_HAND.includes(i.status) && !S.tagQueue.includes(i.id));
-    return `<button class="back" data-go="find">‹ Find</button><h1>Price tags</h1>
+    return `<h1>Price tags</h1>
     ${tip('tags', `<ol><li>Each item you tap <b>Price tag</b> on is added here. Add the ones that need a tag with the button below.</li><li>Check the wording on each tag. Changes are saved to the item, so next time it’s ready.</li><li>Tap <b>Print</b>. Print on card stock and cut along the dotted lines.</li></ol>`)}
     <div class="field"><label for="tsz">Tag size</label><select id="tsz">${Object.entries(TAG_SIZES).map(([k, v]) => `<option value="${k}" ${size === v ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
     ${needing.length ? `<button class="btn alt" id="addNeeding">Add all ${needing.length} that need a tag</button>` : ''}
@@ -302,7 +317,7 @@ const V = {
     <h2>Account</h2><button class="btn alt" id="signOut">Sign out of this device</button>`;
   },
   import() {
-    return `<button class="back" data-go="settings">‹ Settings</button><h1>Import workbook</h1>
+    return `<h1>Import workbook</h1>
     <p class="rs">Reads the "10.12.26 ACTIVE 2026" and "SOLD 2026" tabs. Nothing is changed until you press Import. Running it again later updates imported items by tag number and adds new ones, so it can be re-run at Christmas with her latest copy.</p>
     <label class="photo" for="wb">Choose her .xlsx file<input id="wb" type="file" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
     <div id="impOut"></div>`;
@@ -312,7 +327,7 @@ const V = {
 function itemForm(i) {
   const edit = !!i; const pl = S.places.filter(p => p.kind === 'place' && p.active && p.name !== STEVES);
   S.priceMode = edit ? (i.price_mode === 'percent' ? 'percent' : 'fixed') : (S.priceMode || 'default');
-  return `${edit ? `<button class="back" data-go="item">‹ ${esc(i.tag_no)}</button>` : ''}<h1>${edit ? 'Edit item' : 'Add item'}</h1>
+  return `${edit ? `` : ''}<h1>${edit ? 'Edit item' : 'Add item'}</h1>
   ${edit ? '' : `<label class="photo" for="ph">${S.newPhoto ? `<img src="${S.newPhoto.url}" alt="New photo">` : 'Tap to add a photo'}<input id="ph" type="file" accept="image/*"></label>`}
   <div class="two"><div class="field"><label for="ft">Tag number</label><input id="ft" autocapitalize="characters" autocomplete="off" value="${esc(i?.tag_no)}" placeholder="C172"></div><div class="field"><label for="fp">K Goods $</label><input id="fp" inputmode="decimal" value="${i?.purchase_price ?? ''}"></div></div>
   <div class="rs" id="tagHint">&nbsp;</div>
@@ -720,6 +735,9 @@ document.addEventListener('click', e => {
   if (b.dataset.i) return go('item', { item: b.dataset.i });
   if (b.dataset.f) { S.filter = S.filter === b.dataset.f ? '' : b.dataset.f; return render(); }
   if (b.id === 'showSold') { S.showSold = !S.showSold; return render(); }
+  if (b.id === 'navBack') return goBack();
+  if (b.id === 'navHome') return goHome();
+  if (b.dataset.go === 'find' && b.closest('nav') && S.view === 'find') return goHome();
   if (b.dataset.go) { if (b.dataset.go === 'add') { S.newPhoto = null; S.priceMode = 'default'; } go(b.dataset.go); }
 });
 let qTimer;
