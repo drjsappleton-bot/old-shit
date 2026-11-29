@@ -535,6 +535,9 @@ const after = {
       toast('Settings saved.'); render();
     });
     document.querySelectorAll('[data-remove]').forEach(c => c.onclick = busy(async () => {
+      const p0 = S.places.find(p => p.id === c.dataset.remove); if (!p0) return;
+      const there0 = S.items.filter(i => ON_HAND.includes(i.status) && i.location === p0.name).length;
+      if (!await askBox(`Remove ${p0.name}?`, `${p0.name} will come off the ${p0.kind === 'place' ? 'places' : 'repairers'} lists. Past records keep it, and adding the name again brings it back.${there0 ? ` ${there0} item${there0 > 1 ? 's are' : ' is'} there right now.` : ''}`, 'Yes, remove it', 'Keep it')) return;
       const row = await must(sb.from('places').update({ active: false }).eq('id', c.dataset.remove).select().single());
       S.places = S.places.map(p => p.id === row.id ? row : p);
       const there = S.items.filter(i => ON_HAND.includes(i.status) && i.location === row.name).length;
@@ -703,14 +706,21 @@ function wireStub() {
   });
 }
 
-async function stevesWarning() {
-  document.getElementById('modalText').textContent = 'Moving antiques to Steve’s house is ill-advised. Steve has a dog, two left hands and no idea what sancai means. Steve accepts no liability.';
-  document.body.classList.remove('flash'); void document.body.offsetWidth; document.body.classList.add('flash');
+// One pop-up box for questions: title, text, and the two button labels.
+function askBox(title, text, yes, no) {
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalText').textContent = text;
+  document.getElementById('modalYes').textContent = yes;
+  document.getElementById('modalNo').textContent = no;
   const m = document.getElementById('modal'); m.classList.add('on');
   return new Promise(res => {
     document.getElementById('modalNo').onclick = () => { m.classList.remove('on'); res(false); };
     document.getElementById('modalYes').onclick = () => { m.classList.remove('on'); res(true); };
   });
+}
+async function stevesWarning() {
+  document.body.classList.remove('flash'); void document.body.offsetWidth; document.body.classList.add('flash');
+  return askBox('Strongly advised against', 'Moving antiques to Steve’s house is ill-advised. Steve has a dog, two left hands and no idea what sancai means. Steve accepts no liability.', 'Do it anyway', 'Never mind');
 }
 
 function wireForm(i) {
