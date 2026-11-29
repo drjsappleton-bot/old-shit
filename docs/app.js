@@ -146,8 +146,10 @@ const flag = (cls, label, days, limit) => days != null && days > limit
 // Who has it: the open repair's repairer, else the location unless that is one of her places (booth, storage...).
 // Days allowed before the repair flag turns loud: until the expected-back date if she set one, else 60.
 const repairLimit = i => { const x = S.expectedBack?.[i.id], s = S.openRepairs?.[i.id]; return x && s ? Math.max(0, daysSince(s) - daysSince(x)) : 60; };
+// Out for repair but sitting at one of her places (booth, storage...) instead of with a repairer: needs review.
+const repairMismatch = i => i.out_for_repair && S.places.some(p => p.kind === 'place' && p.name === i.location);
 const repairAt = i => S.repairer?.[i.id] || (i.location && !S.places.some(p => p.kind === 'place' && p.name === i.location) ? i.location : '');
-const flags = i => [i.needs_tag && flag('f-tag', 'Needs tag', flagAge.tag(i), 30), i.out_for_repair && flag('f-rep', 'Out for repair' + (repairAt(i) ? ' at ' + esc(repairAt(i)) : ''), flagAge.rep(i), repairLimit(i)), i.status === 'sold_awaiting_payment' && flag('f-pay', 'Waiting on payment', flagAge.pay(i), 30)].filter(Boolean).join('');
+const flags = i => [i.needs_tag && flag('f-tag', 'Needs tag', flagAge.tag(i), 30), i.out_for_repair && flag('f-rep', (repairMismatch(i) ? '⚠️ ' : '') + 'Out for repair' + (repairAt(i) ? ' at ' + esc(repairAt(i)) : ''), flagAge.rep(i), repairLimit(i)), i.status === 'sold_awaiting_payment' && flag('f-pay', 'Waiting on payment', flagAge.pay(i), 30)].filter(Boolean).join('');
 const thumb = i => { const p = (S.photos[i.id] || [])[0]; const pre = i.prefix || '?'; return `<div class="th" style="background:${CAT_COLORS[pre] || '#555'}">${p && S.urls[p] ? `<img src="${esc(S.urls[p])}" alt="">` : esc(pre)}</div>`; };
 const tabFor = v => ({ reset: 'settings', tags: 'find', item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
 
