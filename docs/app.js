@@ -394,7 +394,8 @@ function itemForm(i) {
   <div class="field" id="pctWrap" ${S.priceMode === 'percent' ? '' : 'hidden'}><label for="fpct">Markup %</label><input id="fpct" inputmode="decimal" value="${i?.price_pct ?? 40}"></div>
   <div class="field" id="fixWrap" ${S.priceMode === 'fixed' ? '' : 'hidden'}><label for="fl">List $</label><input id="fl" inputmode="decimal" value="${i?.list_price ?? ''}"></div>
   <div class="sum"><div class="lbl" id="lpw">List</div><div class="big" id="lp">—</div></div>
-  ${edit ? '' : `<div class="field"><label for="fw">Where</label><select id="fw">${pl.map(p => `<option ${p.name === HOARD ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+  ${edit ? '' : `<div class="field"><label for="fw">Where</label><select id="fw">${pl.map(p => `<option ${p.name === HOARD ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}<option value="__add">+ Add a place…</option></select></div>
+  <div class="field" id="newFwWrap" hidden><label for="newFw">New place</label><input id="newFw" placeholder="Storage 5100"></div>
   <label class="chk" style="grid-template-columns:28px minmax(0,1fr)"><input type="checkbox" id="fneedtag" checked><span>Needs a tag</span></label>`}
   <div class="err" id="formErr"></div><button class="btn" id="saveItem">${edit ? 'Save changes' : 'Save item'}</button>`;
 }
@@ -796,6 +797,7 @@ async function stevesWarning() {
 }
 
 function wireForm(i) {
+  const fw = document.getElementById('fw'); if (fw) fw.onchange = () => { document.getElementById('newFwWrap').hidden = fw.value !== '__add'; if (fw.value === '__add') document.getElementById('newFw').focus(); };
   const ft = document.getElementById('ft');
   const hint = () => {
     const t = ft.value.trim().toUpperCase(), p = prefixOf(t) || (t.match(/^[A-Z]+/) || [''])[0];
@@ -817,7 +819,12 @@ function wireForm(i) {
     const c = computeList();
     const row = { tag_no: tag, prefix: prefixOf(tag), title, source: val('fsrc') || null, description: val('fd') || null, purchase_price: num(val('fp')), repair_cost: num(val('fr')), shipping_cost: num(val('fs')), purchase_date: val('fdate') || null, list_price: c.list, price_mode: S.priceMode, price_pct: S.priceMode === 'fixed' ? null : c.pct };
     if (i) { await must(sb.from('items').update(row).eq('id', i.id)); await refreshItem(i.id); toast('Saved.'); return go('item'); }
-    Object.assign(row, { location: val('fw') || HOARD, needs_tag: document.getElementById('fneedtag').checked });
+    let where = val('fw') || HOARD;
+    if (where === '__add') { where = val('newFw').trim(); if (!where) { err.textContent = 'Type the new place, or pick one from the list.'; return; }
+      const old = S.places.find(p => p.name.toLowerCase() === where.toLowerCase());
+      if (old) { where = old.name; if (!old.active) { await must(sb.from('places').update({ active: true }).eq('id', old.id)); old.active = true; } }
+      else S.places.push(await must(sb.from('places').insert({ name: where, kind: 'place', sort: 50 }).select().single())); }
+    Object.assign(row, { location: where, needs_tag: document.getElementById('fneedtag').checked });
     const saved = await must(sb.from('items').insert(row).select().single());
     S.items.push(saved);
     if (S.newPhoto) { toast('Uploading photo…'); await addPhoto(saved.id, S.newPhoto.file); }
