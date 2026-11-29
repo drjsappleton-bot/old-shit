@@ -46,7 +46,7 @@ const onHand = i => {
   if (!i.purchase_date || !ON_HAND.includes(i.status)) return '';
   const a = new Date(i.purchase_date + 'T12:00:00'), b = new Date();
   const days = Math.floor((b - a) / 864e5); if (days < 0) return '';
-  if (days < 31) return `${days} d`;
+  if (days < 31) return `${days} day${days === 1 ? '' : 's'}`;
   let m = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth() - (b.getDate() < a.getDate() ? 1 : 0);
   const y = Math.floor(m / 12); m %= 12;
   return y ? `${y} yr${m ? ` ${m} mo` : ''}` : `${m} mo`;
@@ -192,7 +192,7 @@ const V = {
     for (const i of shown) {
       const c = i.prefix ? `${i.prefix} ${catName(i.prefix)}` : 'Other';
       if (c !== last) { out += `<div class="cat">${esc(c)}</div>`; last = c; }
-      out += `<button class="row" data-i="${i.id}">${thumb(i)}<div><div class="rt">${esc(i.tag_no)} · ${esc(i.title)}</div><div class="rs one">${flags(i) || esc(i.location)}</div></div><div class="rp"><b>${i.list_price != null ? money(i.list_price) : '—'}</b>${onHand(i) ? `<span class="age">TOH: ${onHand(i)}</span>` : ''}cost ${money(i.all_in_cost)}</div></button>`;
+      out += `<button class="row" data-i="${i.id}">${thumb(i)}<div><div class="rt">${esc(i.tag_no)} · ${esc(i.title)}</div><div class="rs one">${flags(i) || esc(i.location)}</div></div><div class="rp"><b>${i.list_price != null ? money(i.list_price) : '—'}</b>${onHand(i) ? `<span class="age">on hand ${onHand(i)}</span>` : ''}cost ${money(i.all_in_cost)}</div></button>`;
     }
     if (!S.items.length) out += `<p class="empty">No items yet. Add one, or import her workbook from Settings.</p>`;
     else if (!list.length) out += `<p class="empty">Nothing matches. Try fewer words.</p>`;
