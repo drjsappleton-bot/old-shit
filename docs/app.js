@@ -125,7 +125,8 @@ const tabFor = v => ({ reset: 'settings', tags: 'find', item: 'find', edit: 'fin
 function render() {
   $tabs.hidden = !S.session || S.view === 'reset';
   $tabs.innerHTML = TABS.map(([k, t]) => `<button data-go="${k}" aria-current="${tabFor(S.view) === k}"><svg viewBox="0 0 24 24">${ICONS[k === 'find' ? 'home' : k]}</svg>${t}</button>`).join('');
-  const bar = NO_BAR.includes(S.view) ? '' : `<div class="topbar">${S.hist.length ? '<button class="navb" id="navBack">‹ Back</button>' : '<span></span>'}${S.view === 'find' && !S.q && !S.filter ? '' : '<button class="navb" id="navHome">Home</button>'}</div>`;
+  const showBack = S.hist.length > 0, showHome = !(S.view === 'find' && !S.q && !S.filter);
+  const bar = NO_BAR.includes(S.view) || (!showBack && !showHome) ? '' : `<div class="topbar">${showBack ? '<button class="navb" id="navBack">‹ Back</button>' : '<span></span>'}${showHome ? '<button class="navb" id="navHome">Home</button>' : ''}</div>`;
   Promise.resolve(V[S.view]()).then(html => { if (html != null) { $main.innerHTML = bar + html; after[S.view]?.(); } }).catch(showError);
 }
 // Back and Home: a short trail of screens. Going to a screen already on the
