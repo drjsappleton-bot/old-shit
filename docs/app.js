@@ -307,7 +307,9 @@ const V = {
   },
   settings() {
     const s = S.settings;
-    const list = kind => S.places.filter(p => p.kind === kind && p.name !== STEVES).map(p => `<label class="chk" style="grid-template-columns:minmax(0,1fr) auto"><span>${esc(p.name)}</span><input type="checkbox" data-active="${p.id}" ${p.active ? 'checked' : ''} aria-label="Show ${esc(p.name)}"></label>`).join('');
+    // Removing hides a place or repairer from every list. Nothing is deleted
+    // from the records; adding the same name again brings it back.
+    const list = kind => S.places.filter(p => p.kind === kind && p.active && p.name !== STEVES).map(p => `<div class="line"><span>${esc(p.name)}</span>${p.name === HOARD ? '<span class="rs">default</span>' : `<button class="btn alt sm" data-remove="${p.id}" aria-label="Remove ${esc(p.name)}" style="width:auto">🗑 Remove</button>`}</div>`).join('');
     return `<h1>Settings</h1>
     <h2>Pricing</h2><div class="two"><div class="field"><label for="s-mk">Default markup %</label><input id="s-mk" inputmode="decimal" value="${num(s.default_markup_pct)}"></div><div class="field"><label for="s-nb">Nick Brock fee %</label><input id="s-nb" inputmode="decimal" value="${num(s.nb_fee_pct)}"></div></div>
     <h2>Booth</h2><div class="field"><label for="s-rent">Monthly booth rent $</label><input id="s-rent" inputmode="decimal" value="${num(s.monthly_rent)}"></div>
@@ -321,7 +323,7 @@ const V = {
     <div class="two" style="align-items:end"><div class="field"><label for="newPlace">New place</label><input id="newPlace" placeholder="Storage 6012"></div><button class="btn alt" data-addplace="place" style="margin:10px 0">+ Add place</button></div>
     <h2>Repairers</h2>${list('repairer')}
     <div class="two" style="align-items:end"><div class="field"><label for="newRepairer">New repairer</label><input id="newRepairer" placeholder="Name"></div><button class="btn alt" data-addplace="repairer" style="margin:10px 0">+ Add repairer</button></div>
-    <div class="rs">Untick to hide one from the lists. Nothing is deleted.</div>
+    <div class="rs">Remove takes a name off every list. Items keep their history, and adding the same name again brings it back.</div>
     ${S.role === 'developer' ? `<h2>Developer</h2><div class="btns"><button class="btn alt" data-go="import">Import workbook</button><button class="btn alt" id="testSnark">Test a Steve pop-up</button></div>` : ''}
     <h2>Account</h2><button class="btn alt" id="signOut">Sign out of this device</button>`;
   },
@@ -532,7 +534,12 @@ const after = {
       if (S.settings.show_tips) Object.keys(localStorage).filter(k => k.startsWith('tip-')).forEach(k => localStorage.removeItem(k));
       toast('Settings saved.'); render();
     });
-    document.querySelectorAll('[data-active]').forEach(c => c.onchange = busy(async () => { const row = await must(sb.from('places').update({ active: c.checked }).eq('id', c.dataset.active).select().single()); S.places = S.places.map(p => p.id === row.id ? row : p); }));
+    document.querySelectorAll('[data-remove]').forEach(c => c.onclick = busy(async () => {
+      const row = await must(sb.from('places').update({ active: false }).eq('id', c.dataset.remove).select().single());
+      S.places = S.places.map(p => p.id === row.id ? row : p);
+      const there = S.items.filter(i => ON_HAND.includes(i.status) && i.location === row.name).length;
+      toast(`${row.name} removed.${there ? ` ${there} item${there > 1 ? 's still show' : ' still shows'} it as the location until moved.` : ''}`); render();
+    }));
     document.querySelectorAll('[data-addplace]').forEach(b => b.onclick = busy(async () => {
       const kind = b.dataset.addplace, box = document.getElementById(kind === 'place' ? 'newPlace' : 'newRepairer'), name = box.value.trim();
       if (!name) return toast(`Type the ${kind === 'place' ? 'place' : 'repairer'}’s name first.`);
