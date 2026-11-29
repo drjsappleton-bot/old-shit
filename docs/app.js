@@ -1,6 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
+// A password-reset link lands here with type=recovery in the address.
+const RECOVERING = /type=recovery/.test(location.hash + location.search);
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $main = document.getElementById('main');
 const $tabs = document.getElementById('tabs');
@@ -117,10 +119,10 @@ async function addPhoto(itemId, file) {
 // ---------- rendering ----------
 const flags = i => [i.needs_tag && '<span class="flag f-tag">Needs tag</span>', i.out_for_repair && '<span class="flag f-rep">Out for repair</span>', i.status === 'sold_awaiting_payment' && '<span class="flag f-pay">Waiting on payment</span>'].filter(Boolean).join('');
 const thumb = i => { const p = (S.photos[i.id] || [])[0]; const pre = i.prefix || '?'; return `<div class="th" style="background:${CAT_COLORS[pre] || '#555'}">${p && S.urls[p] ? `<img src="${esc(S.urls[p])}" alt="">` : esc(pre)}</div>`; };
-const tabFor = v => ({ tags: 'find', item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
+const tabFor = v => ({ reset: 'settings', tags: 'find', item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
 
 function render() {
-  $tabs.hidden = !S.session;
+  $tabs.hidden = !S.session || S.view === 'reset';
   $tabs.innerHTML = TABS.map(([k, t]) => `<button data-go="${k}" aria-current="${tabFor(S.view) === k}"><svg viewBox="0 0 24 24">${ICONS[k]}</svg>${t}</button>`).join('');
   Promise.resolve(V[S.view]()).then(html => { if (html != null) { $main.innerHTML = html; after[S.view]?.(); } }).catch(showError);
 }
@@ -132,7 +134,14 @@ const V = {
     return `<h1>Old Shit</h1><p class="rs">Sign in once on this device and it stays signed in.</p>
     <form id="loginForm"><div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="username" required></div>
     <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div>
-    <div class="err" id="loginErr"></div><button class="btn">Sign in</button></form>`;
+    <div class="err" id="loginErr"></div><button class="btn">Sign in</button></form>
+    <button class="btn alt" id="forgot" style="margin-top:10px">Forgot password?</button>`;
+  },
+  reset() {
+    return `<h1>Choose a new password</h1><p class="rs">You came here from the reset email. Pick a new password for this login.</p>
+    <form id="resetForm"><div class="field"><label for="np">New password</label><input id="np" type="password" autocomplete="new-password" minlength="8" required></div>
+    <div class="field"><label for="np2">Type it again</label><input id="np2" type="password" autocomplete="new-password" minlength="8" required></div>
+    <div class="err" id="resetErr"></div><button class="btn">Save new password</button></form>`;
   },
   find() {
     const q = S.q.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
@@ -352,6 +361,24 @@ const after = {
       const { error } = await sb.auth.signInWithPassword({ email: val('em'), password: val('pw') });
       if (error) document.getElementById('loginErr').textContent = error.message;
     };
+    document.getElementById('forgot').onclick = busy(async () => {
+      const email = val('em').trim();
+      if (!email) { document.getElementById('loginErr').textContent = 'Type your email above first, then tap Forgot password.'; return; }
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+      document.getElementById('loginErr').textContent = error ? error.message : '';
+      if (!error) toast('If that email has a login, a reset link is on its way. Open it on this device.');
+    });
+  },
+  reset() {
+    document.getElementById('resetForm').onsubmit = busy(async e => {
+      e.preventDefault();
+      if (val('np') !== val('np2')) { document.getElementById('resetErr').textContent = 'The two passwords don’t match.'; return; }
+      const { error } = await sb.auth.updateUser({ password: val('np') });
+      if (error) { document.getElementById('resetErr').textContent = error.message; return; }
+      S.recovering = false; history.replaceState(null, '', location.pathname); toast('Password saved. You’re signed in.');
+      if (!S.items.length) await loadAll();
+      go('find');
+    });
   },
   find() { const q = document.getElementById('q'); if (S.focusSearch) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } },
   add() { wireForm(null); },
@@ -698,10 +725,12 @@ document.addEventListener('input', e => { if (e.target.id === 'q') { S.q = e.tar
 // ---------- start ----------
 // Supabase holds a lock while this callback runs, so any Supabase call made
 // inside it waits forever (stuck on "Loading…"). Do the work just after.
-sb.auth.onAuthStateChange((_ev, session) => { setTimeout(() => onSession(session), 0); });
+S.recovering = RECOVERING;
+sb.auth.onAuthStateChange((ev, session) => { if (ev === 'PASSWORD_RECOVERY') S.recovering = true; setTimeout(() => onSession(session), 0); });
 async function onSession(session) {
   const was = !!S.session; S.session = session;
   if (!session) { S.items = []; return go('login'); }
+  if (S.recovering) return go('reset');
   if (was) return;
   try { await loadAll(); } catch (e) { $main.innerHTML = `<h1>Old Shit</h1><p class="err">Could not load: ${esc(e.message)}</p><p class="rs">If this is a new login, it may not have been added as a member yet.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut(); return; }
   if (!S.role) { $main.innerHTML = `<h1>Not set up yet</h1><p class="rs">This login works but has not been added to the app. Ask Steve.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut(); return; }
