@@ -31,7 +31,7 @@ const ICONS = {
 const TABS = [['find', 'Home'], ['add', 'Add'], ['checks', 'Checks'], ['expenses', 'Expenses'], ['records', 'Records'], ['settings', 'Settings']];
 
 // ---------- state ----------
-const S = { view: 'find', q: '', filter: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: [] };
+const S = { view: 'find', q: '', filter: '', cat: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: [] };
 
 const prefixOf = tag => {
   const t = String(tag || '').toUpperCase().trim();
@@ -125,7 +125,7 @@ const tabFor = v => ({ reset: 'settings', tags: 'find', item: 'find', edit: 'fin
 function render() {
   $tabs.hidden = !S.session || S.view === 'reset';
   $tabs.innerHTML = TABS.map(([k, t]) => `<button data-go="${k}" aria-current="${tabFor(S.view) === k}"><svg viewBox="0 0 24 24">${ICONS[k === 'find' ? 'home' : k]}</svg>${t}</button>`).join('');
-  const showBack = S.hist.length > 0, showHome = !(S.view === 'find' && !S.q && !S.filter);
+  const showBack = S.hist.length > 0, showHome = !(S.view === 'find' && !S.q && !S.filter && !S.cat);
   const bar = NO_BAR.includes(S.view) || (!showBack && !showHome) ? '' : `<div class="topbar">${showBack ? '<button class="navb" id="navBack">‹ Back</button>' : '<span></span>'}${showHome ? '<button class="navb" id="navHome">Home</button>' : ''}</div>`;
   Promise.resolve(V[S.view]()).then(html => { if (html != null) { $main.innerHTML = bar + html; after[S.view]?.(); } }).catch(showError);
 }
@@ -143,7 +143,7 @@ function go(v, opts = {}, { back = false } = {}) {
   S.view = v; $main.scrollTop = 0; window.scrollTo(0, 0); render();
 }
 function goBack() { const h = S.hist.pop(); if (!h) return goHome(); go(h.view, { item: h.item }, { back: true }); }
-function goHome() { document.activeElement?.blur?.(); S.hist = []; S.q = ''; S.filter = ''; go('find', {}, { back: true }); }
+function goHome() { document.activeElement?.blur?.(); S.hist = []; S.q = ''; S.filter = ''; S.cat = ''; go('find', {}, { back: true }); }
 function showError(e) { console.error(e); toast('Something went wrong: ' + (e.message || e)); }
 
 const V = {
@@ -168,12 +168,15 @@ const V = {
     const catHit = i => words.length && words.every(w => catName(i.prefix).toLowerCase().includes(w));
     if (words.length) list = list.filter(i => { const h = `${i.tag_no} ${i.title} ${i.description || ''} ${i.source || ''} ${catName(i.prefix)}`.toLowerCase(); return words.every(w => h.includes(w)); });
     const f = { tag: i => i.needs_tag, rep: i => i.out_for_repair, pay: i => i.status === 'sold_awaiting_payment' };
-    const counts = Object.fromEntries(Object.entries(f).map(([k, fn]) => [k, list.filter(fn).length])); // counts follow the search
+    const base = S.cat ? list.filter(i => i.prefix === S.cat) : list;
+    const counts = Object.fromEntries(Object.entries(f).map(([k, fn]) => [k, base.filter(fn).length])); // counts follow the search and category
     if (S.filter) list = list.filter(f[S.filter]);
+    if (S.cat) list = list.filter(i => i.prefix === S.cat);
     list.sort((a, b) => (catHit(b) - catHit(a)) || a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
     const shown = list.slice(0, 300);
     signed(shown.map(i => (S.photos[i.id] || [])[0]).filter(Boolean)).then(() => { for (const im of shown) { const p = (S.photos[im.id] || [])[0]; const el = document.querySelector(`[data-i="${im.id}"] .th`); if (p && S.urls[p] && el && !el.querySelector('img')) el.innerHTML = `<img src="${esc(S.urls[p])}" alt="">`; } });
     let out = `<h1>Home</h1><div class="search"><svg width="18" height="18" viewBox="0 0 24 24">${ICONS.find}</svg><input id="q" type="search" placeholder="Tag or words, e.g. chinese bowl" value="${esc(S.q)}" aria-label="Search items" autocomplete="off"></div>
+    <div class="field" style="margin:10px 0 0"><label for="catSel">Show</label><select id="catSel"><option value="">All categories</option>${S.categories.slice().sort((a, b) => a.name.localeCompare(b.name) || a.prefix.localeCompare(b.prefix)).map(c => { const n = S.items.filter(i => i.prefix === c.prefix && (S.showSold || ON_HAND.includes(i.status))).length; return n || S.cat === c.prefix ? `<option value="${esc(c.prefix)}" ${S.cat === c.prefix ? 'selected' : ''}>${esc(c.name)} (${esc(c.prefix)}) · ${n}</option>` : ''; }).join('')}</select></div>
     <div class="chips"><button class="chip" data-f="tag" aria-pressed="${S.filter === 'tag'}">Needs tag<b>${counts.tag}</b></button><button class="chip" data-f="rep" aria-pressed="${S.filter === 'rep'}">Out for repair<b>${counts.rep}</b></button><button class="chip" data-f="pay" aria-pressed="${S.filter === 'pay'}">Waiting on payment<b>${counts.pay}</b></button><button class="chip" id="showSold" aria-pressed="${S.showSold}">Include sold</button></div>`;
     let last = null;
     for (const i of shown) {
@@ -406,7 +409,8 @@ const after = {
       go('find');
     });
   },
-  find() { const q = document.getElementById('q'); if (S.focusSearch) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } },
+  find() { document.getElementById('catSel').onchange = e => { S.cat = e.target.value; render(); };
+    const q = document.getElementById('q'); if (S.focusSearch) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } },
   add() { wireForm(null); },
   edit() { wireForm(itemById(S.item)); },
   sold() {
