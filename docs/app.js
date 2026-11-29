@@ -90,10 +90,10 @@ async function loadAll() {
     fetchAll('items'),
     must(sb.from('photos').select('id,item_id,path,sort').not('item_id', 'is', null).order('sort')),
     must(sb.from('members').select('role').eq('user_id', S.session.user.id)),
-    must(sb.from('repairs').select('item_id,sent_date,repairer').is('returned_date', null)),
+    must(sb.from('repairs').select('item_id,sent_date,repairer,expected_back').is('returned_date', null)),
     must(sb.from('sales').select('item_id,sale_date').eq('paid', false))
   ]);
-  S.openRepairs = {}; S.repairer = {}; for (const r of repairs) { if (r.sent_date && !(S.openRepairs[r.item_id] > r.sent_date)) { S.openRepairs[r.item_id] = r.sent_date; S.repairer[r.item_id] = r.repairer; } else if (!S.repairer[r.item_id]) S.repairer[r.item_id] = r.repairer; }
+  S.openRepairs = {}; S.repairer = {}; S.expectedBack = {}; for (const r of repairs) { if (r.sent_date && !(S.openRepairs[r.item_id] > r.sent_date)) { S.openRepairs[r.item_id] = r.sent_date; S.repairer[r.item_id] = r.repairer; S.expectedBack[r.item_id] = r.expected_back; } else if (!S.repairer[r.item_id]) S.repairer[r.item_id] = r.repairer; }
   S.unpaidSince = {}; for (const x of unpaid) if (x.sale_date && !(S.unpaidSince[x.item_id] < x.sale_date)) S.unpaidSince[x.item_id] = x.sale_date;
   Object.assign(S, { settings, categories, places, items });
   S.role = me[0]?.role || null;
@@ -144,8 +144,10 @@ const flagAge = {
 const flag = (cls, label, days, limit) => days != null && days > limit
   ? `<span class="flag ${cls} old">${label} · ${days} days</span>` : `<span class="flag ${cls}">${label}</span>`;
 // Who has it: the open repair's repairer, else the location unless that is one of her places (booth, storage...).
+// Days allowed before the repair flag turns loud: until the expected-back date if she set one, else 60.
+const repairLimit = i => { const x = S.expectedBack?.[i.id], s = S.openRepairs?.[i.id]; return x && s ? Math.max(0, daysSince(s) - daysSince(x)) : 60; };
 const repairAt = i => S.repairer?.[i.id] || (i.location && !S.places.some(p => p.kind === 'place' && p.name === i.location) ? i.location : '');
-const flags = i => [i.needs_tag && flag('f-tag', 'Needs tag', flagAge.tag(i), 30), i.out_for_repair && flag('f-rep', 'Out for repair' + (repairAt(i) ? ' at ' + esc(repairAt(i)) : ''), flagAge.rep(i), 60), i.status === 'sold_awaiting_payment' && flag('f-pay', 'Waiting on payment', flagAge.pay(i), 30)].filter(Boolean).join('');
+const flags = i => [i.needs_tag && flag('f-tag', 'Needs tag', flagAge.tag(i), 30), i.out_for_repair && flag('f-rep', 'Out for repair' + (repairAt(i) ? ' at ' + esc(repairAt(i)) : ''), flagAge.rep(i), repairLimit(i)), i.status === 'sold_awaiting_payment' && flag('f-pay', 'Waiting on payment', flagAge.pay(i), 30)].filter(Boolean).join('');
 const thumb = i => { const p = (S.photos[i.id] || [])[0]; const pre = i.prefix || '?'; return `<div class="th" style="background:${CAT_COLORS[pre] || '#555'}">${p && S.urls[p] ? `<img src="${esc(S.urls[p])}" alt="">` : esc(pre)}</div>`; };
 const tabFor = v => ({ reset: 'settings', tags: 'find', item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
 
@@ -269,6 +271,7 @@ const V = {
     <div class="field"><label for="rr">Repairer</label><select id="rr">${reps.map(r => `<option>${esc(r.name)}</option>`).join('')}<option value="__add">+ Add a repairer…</option></select></div>
     <div class="field" id="newRepWrap" hidden><label for="newRep">New repairer</label><input id="newRep" placeholder="Name"></div>
     <div class="two"><div class="field"><label for="rd">Date sent</label><input id="rd" type="date" value="${today()}"></div><div class="field"><label for="re">Estimate $ (if known)</label><input id="re" inputmode="decimal" placeholder="Optional"></div></div>
+    <div class="field"><label for="rx">Expected back (optional)</label><input id="rx" type="date" min="${today()}"><div class="rs">If she leaves this blank, the flag turns bright red after 60 days.</div></div>
     <div class="field"><label for="rw">What is being done (optional)</label><input id="rw" placeholder="Rewire, regild frame"></div>
     <button class="btn" id="doSend">Send for repair</button>`;
   },
@@ -481,7 +484,7 @@ const after = {
       let rep = rr.value;
       if (rep === '__add') { rep = val('newRep').trim(); if (!rep) return toast('Type the repairer’s name.');
         if (!S.places.some(p => p.name === rep)) S.places.push(await must(sb.from('places').insert({ name: rep, kind: 'repairer', sort: 50 }).select().single())); }
-      await must(sb.from('repairs').insert({ item_id: i.id, repairer: rep, sent_date: val('rd') || today(), estimate: val('re') === '' ? null : num(val('re')), work: val('rw') || null }));
+      await must(sb.from('repairs').insert({ item_id: i.id, repairer: rep, sent_date: val('rd') || today(), estimate: val('re') === '' ? null : num(val('re')), expected_back: val('rx') || null, work: val('rw') || null }));
       await must(sb.from('items').update({ out_for_repair: true, location: rep }).eq('id', i.id));
       await refreshItem(i.id); toast('Sent to ' + rep + '.'); snark('repair'); go('item');
     });

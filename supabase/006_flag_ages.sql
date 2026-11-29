@@ -16,3 +16,6 @@ end $$;
 drop trigger if exists items_needs_tag_since on items;
 create trigger items_needs_tag_since before insert or update of needs_tag on items
   for each row execute function set_needs_tag_since();
+
+-- When she expects a repair back. Past this date the repair flag turns bright red (otherwise after 60 days).
+alter table repairs add column if not exists expected_back date;
