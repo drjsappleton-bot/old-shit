@@ -28,7 +28,8 @@ const ICONS = {
   records: '<path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   settings: '<circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
 };
-const TABS = [['find', 'Home'], ['add', 'Add'], ['checks', 'Checks'], ['expenses', 'Expenses'], ['records', 'Records'], ['settings', 'Settings']];
+// Short labels keep the bar from crowding: $+ is money in (Nick Brock checks), $− is money out (expenses).
+const TABS = [['find', 'Home'], ['add', 'Add'], ['checks', '$+', 'Checks, money in'], ['expenses', '$−', 'Expenses, money out'], ['records', 'Records'], ['settings', 'Settings']];
 
 // ---------- state ----------
 const S = { view: 'find', q: '', filter: '', cat: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: [] };
@@ -160,7 +161,7 @@ const tabFor = v => ({ reset: 'settings', canva: 'find', tags: 'find', item: 'fi
 
 function render() {
   $tabs.hidden = !S.session || S.view === 'reset';
-  $tabs.innerHTML = TABS.map(([k, t]) => `<button data-go="${k}" aria-current="${tabFor(S.view) === k}"><svg viewBox="0 0 24 24">${ICONS[k === 'find' ? 'home' : k]}</svg>${t}</button>`).join('');
+  $tabs.innerHTML = TABS.map(([k, t, a]) => `<button data-go="${k}" ${a ? `aria-label="${a}" ` : ''}aria-current="${tabFor(S.view) === k}"><svg viewBox="0 0 24 24">${ICONS[k === 'find' ? 'home' : k]}</svg>${t}</button>`).join('');
   const showBack = S.hist.length > 0, showHome = !(S.view === 'find' && !S.q && !S.filter && !S.cat);
   const bar = NO_BAR.includes(S.view) || (!showBack && !showHome) ? '' : `<div class="topbar">${showBack ? '<button class="navb" id="navBack">‹ Back</button>' : '<span></span>'}${showHome ? '<button class="navb" id="navHome">Home</button>' : ''}</div>`;
   Promise.resolve(V[S.view]()).then(html => { if (html != null) { $main.innerHTML = bar + html; after[S.view]?.(); } }).catch(showError);
