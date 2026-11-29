@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steve's commentary: all lines</title>
+<style>
+:root{color-scheme:light dark}
+body{font:18px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;margin:0 auto;max-width:720px;padding:20px 16px 60px;background:light-dark(#fff,#111317);color:light-dark(#111,#f2f2f2)}
+h1{font-size:28px;margin:0 0 6px}h2{font-size:21px;margin:26px 0 4px}
+.sub{color:light-dark(#5b6170,#a2a8b6);font-size:16px}
+ol{padding-left:28px}li{margin:8px 0}
+.when{font-size:15px;color:light-dark(#5b6170,#a2a8b6);margin:0 0 6px}
+</style></head><body>
+<h1>Steve’s commentary</h1>
+<p class="sub">Every pop-up line in the Old Shit app, grouped by when it can appear. In the app, a line pops up after she saves something (never in the middle of a form), at most once a day and about 2 to 3 times a week, and only while “Steve’s commentary” is on in Settings. Read-only; nothing here touches her data.</p>
+<div id="out">Loading…</div>
+<script>
+const WHEN = { any: 'Any time a pop-up is allowed', purchase: 'After saving a new item', check: 'After closing out a Nick Brock check', sale: 'After marking something sold', repair: 'After sending something for repair or marking it repaired', move: 'After moving an item', storage: 'After moving an item to a storage unit (move lines can show too)', price_drop: 'After lowering a price' };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+fetch('snark-lines.json', { cache: 'no-cache' }).then(r => r.json()).then(d => {
+  const groups = {}; for (const l of d.lines) (groups[l.event] ||= []).push(l.text);
+  const order = Object.keys(WHEN).filter(k => groups[k]).concat(Object.keys(groups).filter(k => !WHEN[k]));
+  document.getElementById('out').innerHTML = `<p class="sub">${d.lines.length} lines in all.</p>` + order.map(k =>
+    `<h2>${esc(k)} (${groups[k].length})</h2><p class="when">${esc(WHEN[k] || '')}</p><ol>${groups[k].map(t => `<li>${esc(t)}</li>`).join('')}</ol>`).join('');
+}).catch(e => { document.getElementById('out').textContent = 'Could not load the lines: ' + e.message; });
+</script>
+</body></html>
