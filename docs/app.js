@@ -200,7 +200,7 @@ const V = {
     <label class="btn alt" style="display:grid;place-items:center;margin-top:8px" for="morePh">+ Add photo<input id="morePh" type="file" accept="image/*" hidden></label>
     <h1 style="margin-top:14px">${esc(i.tag_no)} · ${esc(i.title)}</h1>
     ${i.description ? `<div class="rs">${esc(i.description)}</div>` : ''}<div style="margin-top:8px">${flags(i)}</div>
-    <div class="pricetag"><div><div class="lbl">Sticker</div><div class="big">${i.list_price != null ? money(i.list_price) : '—'}</div></div><div><div class="lbl">All-in cost</div><div class="big">${money(i.all_in_cost)}</div></div><div style="grid-column:1/-1" class="lbl">Breaks even after the ${num(S.settings.nb_fee_pct)}% Nick Brock fee at ${money(breakEven(i))}</div></div>
+    <div class="pricetag"><div><div class="lbl">Sticker</div><div class="big">${i.list_price != null ? money(i.list_price) : '—'}</div>${i.list_price != null && num(i.all_in_cost) > 0 ? `<div class="lbl">${Math.round((num(i.list_price) / num(i.all_in_cost) - 1) * 1000) / 10}% over all-in</div>` : ''}</div><div><div class="lbl">All-in cost</div><div class="big">${money(i.all_in_cost)}</div></div><div style="grid-column:1/-1" class="lbl">Breaks even after the ${num(S.settings.nb_fee_pct)}% Nick Brock fee at ${money(breakEven(i))}</div></div>
     <dl class="kv"><dt>K Goods</dt><dd>${money(i.purchase_price)}</dd><dt>Repair</dt><dd>${money(i.repair_cost)}</dd><dt>Shipping</dt><dd>${money(i.shipping_cost)}</dd><dt>Bought</dt><dd>${esc(fmtDate(i.purchase_date)) || '—'}</dd><dt>Source</dt><dd>${esc(i.source || '—')}</dd><dt>Where</dt><dd>${esc(i.location)}</dd><dt>Status</dt><dd>${esc(STATUS[i.status])}</dd></dl>
     <div class="btns"><button class="btn alt" id="printTag">Price tag</button>${i.needs_tag ? `<button class="btn alt" id="tagDone">Tag is made</button>` : '<span></span>'}</div>
     ${open ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair with ${esc(open.repairer)}</b><dl class="kv"><dt>Sent</dt><dd>${esc(fmtDate(open.sent_date))}</dd><dt>Estimate</dt><dd>${open.estimate != null ? money(open.estimate) : 'Not known'}</dd>${open.work ? `<dt>Work</dt><dd>${esc(open.work)}</dd>` : ''}</dl><button class="btn" data-go="back">Mark repaired</button></div>`
@@ -328,7 +328,9 @@ const V = {
 
 function itemForm(i) {
   const edit = !!i; const pl = S.places.filter(p => p.kind === 'place' && p.active && p.name !== STEVES);
-  S.priceMode = edit ? (i.price_mode === 'percent' ? 'percent' : 'fixed') : (S.priceMode || 'default');
+  // Default markup unless the item already has its own price (typed,
+  // custom %, or imported from her workbook).
+  S.priceMode = edit ? (i.price_mode === 'percent' ? 'percent' : (i.price_mode === 'default' || i.list_price == null) ? 'default' : 'fixed') : (S.priceMode || 'default');
   return `${edit ? `` : ''}<h1>${edit ? 'Edit item' : 'Add item'}</h1>
   ${edit ? '' : `<label class="photo" for="ph">${S.newPhoto ? `<img src="${S.newPhoto.url}" alt="New photo">` : 'Tap to add a photo'}<input id="ph" type="file" accept="image/*"></label>`}
   <div class="two"><div class="field"><label for="ft">Tag number</label><input id="ft" autocapitalize="characters" autocomplete="off" value="${esc(i?.tag_no)}" placeholder="C172"></div><div class="field"><label for="fp">K Goods $</label><input id="fp" inputmode="decimal" value="${i?.purchase_price ?? ''}"></div></div>
@@ -348,7 +350,11 @@ function itemForm(i) {
 }
 function computeList() {
   const all = num(val('fp')) + num(val('fr')) + num(val('fs'));
-  if (S.priceMode === 'fixed') return { list: val('fl') === '' ? null : num(val('fl')), note: 'List, typed' };
+  if (S.priceMode === 'fixed') {
+    const list = val('fl') === '' ? null : num(val('fl'));
+    const mk = list != null && all > 0 ? Math.round((list / all - 1) * 1000) / 10 : null;
+    return { list, note: mk == null ? 'List, typed' : `List, typed: all-in ${money(all)} + ${mk}% markup` };
+  }
   const pct = S.priceMode === 'percent' ? num(val('fpct')) : num(S.settings.default_markup_pct);
   return { list: Math.round(all * (1 + pct / 100)), pct, note: `List, all-in ${money(all)} + ${pct}%` };
 }
