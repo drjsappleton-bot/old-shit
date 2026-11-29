@@ -265,7 +265,7 @@ const V = {
       : ON_HAND.includes(i.status) ? `<div class="btns"><button class="btn alt" data-go="move">Move</button><button class="btn alt" data-go="send">Send for repair</button></div>` : ''}
     <div class="btns"><button class="btn alt" data-go="edit">Edit</button>${['in_stock', 'on_hold'].includes(i.status) ? `<button class="btn" data-go="sold">Mark sold</button>` : '<span></span>'}</div>
     <button class="btn alt danger" id="delItem">🗑 Delete item</button>
-    ${i.notes ? `<h2>Notes</h2><div class="rs" style="white-space:pre-wrap">${esc(i.notes)}</div>` : ''}
+    ${realNotes(i) ? `<h2>Notes</h2><div class="rs" style="white-space:pre-wrap">${esc(realNotes(i))}</div>` : ''}
     <h2>History</h2>${log.map(historyLine).join('') || '<div class="rs">No changes yet.</div>'}`;
   },
   add() { return itemForm(null); },
@@ -678,6 +678,12 @@ const TAG_SIZES = {
   '5x3': { w: 5, h: 3, cols: 1, label: '5 × 3 in (index card), 3 to a page' }
 };
 const saveQueue = () => {}; // the sheet starts fresh each time
+// The workbook import left bookkeeping lines in notes (the original LOC cell,
+// column D, an odd sold-date cell). The raw cells are kept in import_raw, so
+// these lines are only noise on the item page.
+const IMPORT_NOTE = /^(LOC in workbook|Column D|SOLD\/DATE cell):/;
+const realNotes = i => (i.notes || '').split('\n').filter(l => l.trim() && !IMPORT_NOTE.test(l.trim())).join('\n');
+
 // What a customer may see. Her spreadsheet descriptions mix in private notes (what she paid, shipping,
 // repairer, where it came from, tag numbers), so the default tag text keeps only the descriptive parts.
 const PRIVATE_BIT = /\$|\bnet\s*\/\s*k\b|^\s*net\s*$|\bpaid\b|\bpd\b|\bcost\b|\bship|\bgift\b|\bhouse\b|\bmom\b|\bbought\b|\bfrom\s+(mom|dad|estate|auction|sale)|\b(ebay|auction|estate sale)\b|^\s*[A-Z]{1,3}\s*:|\b\d+\s*\/\s*\d*\s*BP\b|\bBP\b/i;

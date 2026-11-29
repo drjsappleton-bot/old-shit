@@ -71,11 +71,7 @@ export async function readWorkbook(file, { prefixOf, items }) {
       imported_from: `${sheet} row ${rowNo + 1}`,
       import_raw: { loc: r[0] ?? null, memo: memo || null, fill, sold_date_cell: r[5] instanceof Date ? iso(r[5]) : r[5] ?? null, her_comm: r[11] ?? null, her_cc: r[12] ?? null, her_net: r[13] ?? null, check: r[15] ?? null }
     };
-    const notes = [];
-    if (String(r[0] ?? '').trim() && String(r[0]).trim().toUpperCase() !== 'NB' && String(r[0]).trim().toUpperCase() !== 'K') notes.push(`LOC in workbook: ${String(r[0]).trim()}`);
-    if (memo) notes.push(`Column D: ${memo}`);
-    if (r[5] && !isDate(r[5])) notes.push(`SOLD/DATE cell: ${r[5]}`);
-    item.notes = notes.join('\n') || null;
+    item.notes = null; // the raw LOC, column D and sold-date cells are kept in import_raw
     if (/BROKEN/.test(u)) item.status = 'broken_lost';
     if (!KNOWN.has(item.location)) issues.push(`location "${item.location}" kept as typed; check it`);
     if (fill === 'FF0000' && !loc.repairer && !/BROKEN/.test(u)) issues.push(`red in column D (out for repair) but location is ${item.location}`);
