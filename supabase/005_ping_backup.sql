@@ -13,3 +13,9 @@ alter table items add column if not exists dimensions text;
 alter table items add column if not exists tag_blurb text;
 alter table items add column if not exists tag_price_note text;
 alter table items add column if not exists tag_code text;
+
+-- The backup job signs in with the secret key (service_role). It may read
+-- everything it emails and record when it last sent, nothing more.
+grant usage on schema public to service_role;
+grant select on settings, items, sales, expenses, nb_checks, change_log to service_role;
+grant update (last_backup_at) on settings to service_role;
