@@ -146,11 +146,14 @@ const V = {
   find() {
     const q = S.q.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
     let list = S.items.filter(i => S.showSold || ON_HAND.includes(i.status));
-    if (words.length) list = list.filter(i => { const h = `${i.tag_no} ${i.title} ${i.description || ''} ${i.source || ''}`.toLowerCase(); return words.every(w => h.includes(w)); });
+    // Search the tag, words and category name ("pain" finds the Paintings).
+    // Groups whose category name matches come first.
+    const catHit = i => words.length && words.every(w => catName(i.prefix).toLowerCase().includes(w));
+    if (words.length) list = list.filter(i => { const h = `${i.tag_no} ${i.title} ${i.description || ''} ${i.source || ''} ${catName(i.prefix)}`.toLowerCase(); return words.every(w => h.includes(w)); });
     const f = { tag: i => i.needs_tag, rep: i => i.out_for_repair, pay: i => i.status === 'sold_awaiting_payment' };
     const counts = Object.fromEntries(Object.entries(f).map(([k, fn]) => [k, S.items.filter(fn).length]));
     if (S.filter) list = list.filter(f[S.filter]);
-    list.sort((a, b) => a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
+    list.sort((a, b) => (catHit(b) - catHit(a)) || a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
     const shown = list.slice(0, 300);
     signed(shown.map(i => (S.photos[i.id] || [])[0]).filter(Boolean)).then(() => { for (const im of shown) { const p = (S.photos[im.id] || [])[0]; const el = document.querySelector(`[data-i="${im.id}"] .th`); if (p && S.urls[p] && el && !el.querySelector('img')) el.innerHTML = `<img src="${esc(S.urls[p])}" alt="">`; } });
     let out = `<h1>Find</h1><div class="search"><svg width="18" height="18" viewBox="0 0 24 24">${ICONS.find}</svg><input id="q" type="search" placeholder="Tag or words, e.g. chinese bowl" value="${esc(S.q)}" aria-label="Search items" autocomplete="off"></div>

@@ -48,6 +48,10 @@ export async function readWorkbook(file, { prefixOf, items }) {
   const existing = new Map(items.map(i => [i.tag_no.toUpperCase(), i]));
 
   function rowToItem(r, rowNo, sheet, ws, sold) {
+    // Text cells that carry a date format come back as "Invalid Date" when
+    // read with cellDates. Take every text cell's own text instead.
+    r = r.slice();
+    for (let c = 0; c < 20; c++) { const cell = ws[X.utils.encode_cell({ r: rowNo, c })]; if (cell?.t === 's') r[c] = cell.v; }
     const tag = tagOf(r[1]); if (!tag || !r[4]) return null;
     const issues = [];
     const dateCell = isDate(r[2]) || (r[2] && /\d+\/\d+/.test(String(r[2]))) ? r[2] : r[3];
