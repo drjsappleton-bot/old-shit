@@ -182,7 +182,10 @@ const V = {
     const counts = Object.fromEntries(Object.entries(f).map(([k, fn]) => [k, base.filter(fn).length])); // counts follow the search and category
     if (S.filter) list = list.filter(f[S.filter]);
     if (S.cat) list = list.filter(i => i.prefix === S.cat);
-    list.sort((a, b) => (catHit(b) - catHit(a)) || a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
+    // Best matches first: the word in the item's name, then its description, then only its category.
+    const rank = i => { if (!words.length) return 0; const t = ` ${String(i.tag_no)} ${i.title}`.toLowerCase(), d = ` ${i.description || ''} ${i.source || ''}`.toLowerCase();
+      let r = 0; for (const w of words) r += t.includes(' ' + w) ? 8 : t.includes(w) ? 6 : d.includes(' ' + w) ? 4 : d.includes(w) ? 3 : 1; return r; };
+    list.sort((a, b) => (rank(b) - rank(a)) || (catHit(b) - catHit(a)) || a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
     const shown = list.slice(0, 300);
     signed(shown.map(i => (S.photos[i.id] || [])[0]).filter(Boolean)).then(() => { for (const im of shown) { const p = (S.photos[im.id] || [])[0]; const el = document.querySelector(`[data-i="${im.id}"] .th`); if (p && S.urls[p] && el && !el.querySelector('img')) el.innerHTML = `<img src="${esc(S.urls[p])}" alt="">`; } });
     let out = `<h1>Home</h1><div class="search"><svg width="18" height="18" viewBox="0 0 24 24">${ICONS.find}</svg><input id="q" type="search" placeholder="Tag or words, e.g. chinese bowl" value="${esc(S.q)}" aria-label="Search items" autocomplete="off"></div>
@@ -563,7 +566,7 @@ const after = {
       S.places = S.places.filter(p => p.id !== row.id).concat(row); toast(`${row.name} added.`); render();
     }));
     const t = document.getElementById('testSnark'); if (t) t.onclick = () => snark('purchase', true);
-    document.getElementById('signOut').onclick = async () => { await sb.auth.signOut(); };
+    document.getElementById('signOut').onclick = async () => { await sb.auth.signOut({ scope: 'local' }); };
   },
   import() {
     document.getElementById('wb').onchange = busy(async e => {
@@ -805,7 +808,7 @@ async function onSession(session) {
   if (!session) { S.items = []; return go('login'); }
   if (S.recovering) return go('reset');
   if (was) return;
-  try { await loadAll(); } catch (e) { $main.innerHTML = `<h1>Old Shit</h1><p class="err">Could not load: ${esc(e.message)}</p><p class="rs">If this is a new login, it may not have been added as a member yet.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut(); return; }
-  if (!S.role) { $main.innerHTML = `<h1>Not set up yet</h1><p class="rs">This login works but has not been added to the app. Ask Steve.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut(); return; }
+  try { await loadAll(); } catch (e) { $main.innerHTML = `<h1>Old Shit</h1><p class="err">Could not load: ${esc(e.message)}</p><p class="rs">If this is a new login, it may not have been added as a member yet.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut({ scope: 'local' }); return; }
+  if (!S.role) { $main.innerHTML = `<h1>Not set up yet</h1><p class="rs">This login works but has not been added to the app. Ask Steve.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut({ scope: 'local' }); return; }
   go('find');
 }
