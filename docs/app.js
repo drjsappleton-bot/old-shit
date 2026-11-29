@@ -62,10 +62,24 @@ function toast(text, steve = false) {
   t.classList.toggle('msg', !steve);
   t.querySelector('.face').style.display = steve ? '' : 'none';
   document.getElementById('toastText').textContent = text;
-  document.getElementById('toastOk').textContent = steve ? 'Steve’s right. I understand.' : 'OK';
-  t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), steve ? 8000 : 3500);
+  document.getElementById('toastOk').textContent = steve ? 'I agree' : 'OK';
+  // Steve's pop-ups wait for an answer; ordinary messages fade on their own.
+  t.classList.add('on'); clearTimeout(toastTimer); if (!steve) toastTimer = setTimeout(() => t.classList.remove('on'), 3500);
 }
 document.getElementById('toastOk').onclick = () => document.getElementById('toast').classList.remove('on');
+// Disagreeing with Steve: a joke verdict screen. Nothing is sent or changed; one tap anywhere goes back.
+document.getElementById('toastNo').onclick = () => {
+  document.getElementById('toast').classList.remove('on');
+  document.body.classList.remove('flash'); void document.body.offsetWidth; document.body.classList.add('flash');
+  const v = document.createElement('div'); v.className = 'verdict'; v.setAttribute('role', 'alertdialog');
+  v.innerHTML = `<div><h2>⚠️ Disagreement detected</h2>
+    <p>Your driver’s license has been revoked.</p>
+    <p>A room is being prepared for you at a lovely home. The white jackets are being pressed.</p>
+    <p>Your daughters have been alerted immediately.</p>
+    <p>This choice is not consistent with a grasp on humanity. Please accept that your children know best.</p>
+    <p class="tap">Tap anywhere to return to the app.</p></div>`;
+  v.onclick = () => v.remove(); document.body.append(v);
+};
 
 // Steve's commentary: about 2 to 3 a week on each device, only after a save.
 let SNARK = [];
