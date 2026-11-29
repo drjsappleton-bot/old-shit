@@ -20,6 +20,7 @@ const STATUS = { in_stock: 'In stock', on_hold: 'On hold', sold_awaiting_payment
 const EXP_CATS = ['Booth rent', 'Storage units', 'Artnet', 'Supplies', 'Restoration', 'Round Top travel', 'Meals', 'Photography', 'Advertising', 'Shipping', 'Property tax', 'Other'];
 const CAT_COLORS = { A: '#8a3b5c', ARC: '#6b4f2a', C: '#1d4fa3', CC: '#2f6f8f', F: '#7a4a22', G: '#3f7a3a', L: '#b07a00', M: '#5a5f8f', MIS: '#555', MISC: '#555', P: '#9a3324', R: '#6a2c70', RLG: '#6a2c70', SS: '#7a7f88' };
 const ICONS = {
+  home: '<path d="M4 11.5 12 5l8 6.5V20a1 1 0 0 1-1 1h-4.5v-5.5h-5V21H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
   find: '<path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm9 16-4.3-4.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   add: '<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
   checks: '<rect x="3" y="6" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 12h6" stroke="currentColor" stroke-width="2"/>',
@@ -27,7 +28,7 @@ const ICONS = {
   records: '<path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   settings: '<circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
 };
-const TABS = [['find', 'Find'], ['add', 'Add'], ['checks', 'Checks'], ['expenses', 'Expenses'], ['records', 'Records'], ['settings', 'Settings']];
+const TABS = [['find', 'Home'], ['add', 'Add'], ['checks', 'Checks'], ['expenses', 'Expenses'], ['records', 'Records'], ['settings', 'Settings']];
 
 // ---------- state ----------
 const S = { view: 'find', q: '', filter: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: JSON.parse(localStorage.getItem('tagQueue') || '[]') };
@@ -123,7 +124,7 @@ const tabFor = v => ({ reset: 'settings', tags: 'find', item: 'find', edit: 'fin
 
 function render() {
   $tabs.hidden = !S.session || S.view === 'reset';
-  $tabs.innerHTML = TABS.map(([k, t]) => `<button data-go="${k}" aria-current="${tabFor(S.view) === k}"><svg viewBox="0 0 24 24">${ICONS[k]}</svg>${t}</button>`).join('');
+  $tabs.innerHTML = TABS.map(([k, t]) => `<button data-go="${k}" aria-current="${tabFor(S.view) === k}"><svg viewBox="0 0 24 24">${ICONS[k === 'find' ? 'home' : k]}</svg>${t}</button>`).join('');
   const bar = NO_BAR.includes(S.view) ? '' : `<div class="topbar">${S.hist.length ? '<button class="navb" id="navBack">‹ Back</button>' : '<span></span>'}${S.view === 'find' && !S.q && !S.filter ? '' : '<button class="navb" id="navHome">Home</button>'}</div>`;
   Promise.resolve(V[S.view]()).then(html => { if (html != null) { $main.innerHTML = bar + html; after[S.view]?.(); } }).catch(showError);
 }
@@ -171,7 +172,7 @@ const V = {
     list.sort((a, b) => (catHit(b) - catHit(a)) || a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
     const shown = list.slice(0, 300);
     signed(shown.map(i => (S.photos[i.id] || [])[0]).filter(Boolean)).then(() => { for (const im of shown) { const p = (S.photos[im.id] || [])[0]; const el = document.querySelector(`[data-i="${im.id}"] .th`); if (p && S.urls[p] && el && !el.querySelector('img')) el.innerHTML = `<img src="${esc(S.urls[p])}" alt="">`; } });
-    let out = `<h1>Find</h1><div class="search"><svg width="18" height="18" viewBox="0 0 24 24">${ICONS.find}</svg><input id="q" type="search" placeholder="Tag or words, e.g. chinese bowl" value="${esc(S.q)}" aria-label="Search items" autocomplete="off"></div>
+    let out = `<h1>Home</h1><div class="search"><svg width="18" height="18" viewBox="0 0 24 24">${ICONS.find}</svg><input id="q" type="search" placeholder="Tag or words, e.g. chinese bowl" value="${esc(S.q)}" aria-label="Search items" autocomplete="off"></div>
     <div class="chips"><button class="chip" data-f="tag" aria-pressed="${S.filter === 'tag'}">Needs tag<b>${counts.tag}</b></button><button class="chip" data-f="rep" aria-pressed="${S.filter === 'rep'}">Out for repair<b>${counts.rep}</b></button><button class="chip" data-f="pay" aria-pressed="${S.filter === 'pay'}">Waiting on payment<b>${counts.pay}</b></button><button class="chip" id="showSold" aria-pressed="${S.showSold}">Include sold</button></div>`;
     let last = null;
     for (const i of shown) {
