@@ -150,6 +150,9 @@ const flag = (cls, label, days, limit) => days != null && days > limit
 const repairLimit = i => { const x = S.expectedBack?.[i.id], s = S.openRepairs?.[i.id]; return x && s ? Math.max(0, daysSince(s) - daysSince(x)) : 60; };
 // Out for repair but sitting at one of her places (booth, storage...) instead of with a repairer: needs review.
 const repairMismatch = i => i.out_for_repair && S.places.some(p => p.kind === 'place' && p.name === i.location);
+// The whole description: the title plus the rest of the description when it adds anything.
+const fullDesc = i => { const t = (i.title || '').trim(), d = (i.description || '').trim();
+  if (!d) return t; if (d.toLowerCase().startsWith(t.toLowerCase())) return d; return t ? `${t}. ${d}` : d; };
 const repairAt = i => S.repairer?.[i.id] || (i.location && !S.places.some(p => p.kind === 'place' && p.name === i.location) ? i.location : '');
 const flags = i => [i.needs_tag && flag('f-tag', 'Needs tag', flagAge.tag(i), 30), i.out_for_repair && flag('f-rep', (repairMismatch(i) ? '⚠️ ' : '') + 'Out for repair' + (repairAt(i) ? ' at ' + esc(repairAt(i)) : ''), flagAge.rep(i), repairLimit(i)), i.status === 'sold_awaiting_payment' && flag('f-pay', 'Waiting on payment', flagAge.pay(i), 30)].filter(Boolean).join('');
 const thumb = i => { const p = (S.photos[i.id] || [])[0]; const pre = i.prefix || '?'; return `<div class="th" style="background:${CAT_COLORS[pre] || '#555'}">${p && S.urls[p] ? `<img src="${esc(S.urls[p])}" alt="">` : esc(pre)}</div>`; };
@@ -218,7 +221,7 @@ const V = {
     for (const i of shown) {
       const c = i.prefix ? `${i.prefix} ${catName(i.prefix)}` : 'Other';
       if (c !== last) { out += `<div class="cat">${esc(c)}</div>`; last = c; }
-      out += `<button class="row" data-i="${i.id}">${thumb(i)}<div><div class="rt">${esc(i.tag_no)} · ${esc(i.title)}</div>${flags(i) ? `<div class="rs">${flags(i)}</div>` : ''}${!i.out_for_repair || i.location !== repairAt(i) ? `<div class="rs one">${esc(i.location)}</div>` : ''}</div><div class="rp"><b>${i.list_price != null ? money(i.list_price) : '—'}</b>${onHand(i) === 'undefined' ? `<span class="age undef" data-setdate="${i.id}">on hand undefined</span>` : onHand(i) ? `<span class="age">on hand ${onHand(i)}</span>` : ''}cost ${money(i.all_in_cost)}</div></button>`;
+      out += `<button class="row" data-i="${i.id}">${thumb(i)}<div class="rtag">${esc(i.tag_no)}</div><div class="rd">${esc(fullDesc(i))}</div><div class="rf">${flags(i) ? `<div class="rs">${flags(i)}</div>` : ''}${!i.out_for_repair || i.location !== repairAt(i) ? `<div class="rs one">${esc(i.location)}</div>` : ''}</div><div class="rp"><b>${i.list_price != null ? money(i.list_price) : '—'}</b>${onHand(i) === 'undefined' ? `<span class="age undef" data-setdate="${i.id}">on hand undefined</span>` : onHand(i) ? `<span class="age">on hand ${onHand(i)}</span>` : ''}cost ${money(i.all_in_cost)}</div></button>`;
     }
     if (!S.items.length) out += `<p class="empty">No items yet. Add one, or import her workbook from Settings.</p>`;
     else if (!list.length) out += `<p class="empty">Nothing matches. Try fewer words.</p>`;
