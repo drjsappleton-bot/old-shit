@@ -317,7 +317,11 @@ const V = {
     <h2>Help</h2><label class="chk" style="grid-template-columns:minmax(0,1fr) auto"><span>Show how-to tips<br><span class="rs">Step-by-step help on screens like the check stub.</span></span><input type="checkbox" id="s-tips" ${s.show_tips ? 'checked' : ''}></label>
     <button class="btn" id="saveSettings">Save settings</button>
     <div class="rs" style="margin-top:8px">Changes apply to new items and sales. Saved sales keep the fee they were saved with.</div>
-    <h2>Places</h2>${list('place')}<h2>Repairers</h2>${list('repairer')}<div class="rs">Untick to hide one from the lists. Nothing is deleted.</div>
+    <h2>Places</h2>${list('place')}
+    <div class="two" style="align-items:end"><div class="field"><label for="newPlace">New place</label><input id="newPlace" placeholder="Storage 6012"></div><button class="btn alt" data-addplace="place" style="margin:10px 0">+ Add place</button></div>
+    <h2>Repairers</h2>${list('repairer')}
+    <div class="two" style="align-items:end"><div class="field"><label for="newRepairer">New repairer</label><input id="newRepairer" placeholder="Name"></div><button class="btn alt" data-addplace="repairer" style="margin:10px 0">+ Add repairer</button></div>
+    <div class="rs">Untick to hide one from the lists. Nothing is deleted.</div>
     ${S.role === 'developer' ? `<h2>Developer</h2><div class="btns"><button class="btn alt" data-go="import">Import workbook</button><button class="btn alt" id="testSnark">Test a Steve pop-up</button></div>` : ''}
     <h2>Account</h2><button class="btn alt" id="signOut">Sign out of this device</button>`;
   },
@@ -529,6 +533,15 @@ const after = {
       toast('Settings saved.'); render();
     });
     document.querySelectorAll('[data-active]').forEach(c => c.onchange = busy(async () => { const row = await must(sb.from('places').update({ active: c.checked }).eq('id', c.dataset.active).select().single()); S.places = S.places.map(p => p.id === row.id ? row : p); }));
+    document.querySelectorAll('[data-addplace]').forEach(b => b.onclick = busy(async () => {
+      const kind = b.dataset.addplace, box = document.getElementById(kind === 'place' ? 'newPlace' : 'newRepairer'), name = box.value.trim();
+      if (!name) return toast(`Type the ${kind === 'place' ? 'place' : 'repairer'}’s name first.`);
+      const same = S.places.find(p => p.name.toLowerCase() === name.toLowerCase());
+      if (same && same.active) return toast(`${same.name} is already on the list.`);
+      const row = same ? await must(sb.from('places').update({ active: true }).eq('id', same.id).select().single())
+        : await must(sb.from('places').insert({ name, kind, sort: 50 }).select().single());
+      S.places = S.places.filter(p => p.id !== row.id).concat(row); toast(`${row.name} added.`); render();
+    }));
     const t = document.getElementById('testSnark'); if (t) t.onclick = () => snark('purchase', true);
     document.getElementById('signOut').onclick = async () => { await sb.auth.signOut(); };
   },
