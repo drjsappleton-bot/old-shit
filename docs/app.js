@@ -90,10 +90,10 @@ async function loadAll() {
     fetchAll('items'),
     must(sb.from('photos').select('id,item_id,path,sort').not('item_id', 'is', null).order('sort')),
     must(sb.from('members').select('role').eq('user_id', S.session.user.id)),
-    must(sb.from('repairs').select('item_id,sent_date').is('returned_date', null)),
+    must(sb.from('repairs').select('item_id,sent_date,repairer').is('returned_date', null)),
     must(sb.from('sales').select('item_id,sale_date').eq('paid', false))
   ]);
-  S.openRepairs = {}; for (const r of repairs) if (r.sent_date && !(S.openRepairs[r.item_id] > r.sent_date)) S.openRepairs[r.item_id] = r.sent_date;
+  S.openRepairs = {}; S.repairer = {}; for (const r of repairs) { if (r.sent_date && !(S.openRepairs[r.item_id] > r.sent_date)) { S.openRepairs[r.item_id] = r.sent_date; S.repairer[r.item_id] = r.repairer; } else if (!S.repairer[r.item_id]) S.repairer[r.item_id] = r.repairer; }
   S.unpaidSince = {}; for (const x of unpaid) if (x.sale_date && !(S.unpaidSince[x.item_id] < x.sale_date)) S.unpaidSince[x.item_id] = x.sale_date;
   Object.assign(S, { settings, categories, places, items });
   S.role = me[0]?.role || null;
@@ -143,7 +143,9 @@ const flagAge = {
 };
 const flag = (cls, label, days, limit) => days != null && days > limit
   ? `<span class="flag ${cls} old">${label} · ${days} days</span>` : `<span class="flag ${cls}">${label}</span>`;
-const flags = i => [i.needs_tag && flag('f-tag', 'Needs tag', flagAge.tag(i), 30), i.out_for_repair && flag('f-rep', 'Out for repair', flagAge.rep(i), 60), i.status === 'sold_awaiting_payment' && flag('f-pay', 'Waiting on payment', flagAge.pay(i), 30)].filter(Boolean).join('');
+// Who has it: the open repair's repairer, else the location unless that is one of her places (booth, storage...).
+const repairAt = i => S.repairer?.[i.id] || (i.location && !S.places.some(p => p.kind === 'place' && p.name === i.location) ? i.location : '');
+const flags = i => [i.needs_tag && flag('f-tag', 'Needs tag', flagAge.tag(i), 30), i.out_for_repair && flag('f-rep', 'Out for repair' + (repairAt(i) ? ' at ' + esc(repairAt(i)) : ''), flagAge.rep(i), 60), i.status === 'sold_awaiting_payment' && flag('f-pay', 'Waiting on payment', flagAge.pay(i), 30)].filter(Boolean).join('');
 const thumb = i => { const p = (S.photos[i.id] || [])[0]; const pre = i.prefix || '?'; return `<div class="th" style="background:${CAT_COLORS[pre] || '#555'}">${p && S.urls[p] ? `<img src="${esc(S.urls[p])}" alt="">` : esc(pre)}</div>`; };
 const tabFor = v => ({ reset: 'settings', tags: 'find', item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
 
@@ -210,7 +212,7 @@ const V = {
     for (const i of shown) {
       const c = i.prefix ? `${i.prefix} ${catName(i.prefix)}` : 'Other';
       if (c !== last) { out += `<div class="cat">${esc(c)}</div>`; last = c; }
-      out += `<button class="row" data-i="${i.id}">${thumb(i)}<div><div class="rt">${esc(i.tag_no)} · ${esc(i.title)}</div><div class="rs one">${flags(i) || esc(i.location)}</div></div><div class="rp"><b>${i.list_price != null ? money(i.list_price) : '—'}</b>${onHand(i) === 'undefined' ? `<span class="age undef" data-setdate="${i.id}">on hand undefined</span>` : onHand(i) ? `<span class="age">on hand ${onHand(i)}</span>` : ''}cost ${money(i.all_in_cost)}</div></button>`;
+      out += `<button class="row" data-i="${i.id}">${thumb(i)}<div><div class="rt">${esc(i.tag_no)} · ${esc(i.title)}</div>${flags(i) ? `<div class="rs">${flags(i)}</div>` : ''}${!i.out_for_repair || i.location !== repairAt(i) ? `<div class="rs one">${esc(i.location)}</div>` : ''}</div><div class="rp"><b>${i.list_price != null ? money(i.list_price) : '—'}</b>${onHand(i) === 'undefined' ? `<span class="age undef" data-setdate="${i.id}">on hand undefined</span>` : onHand(i) ? `<span class="age">on hand ${onHand(i)}</span>` : ''}cost ${money(i.all_in_cost)}</div></button>`;
     }
     if (!S.items.length) out += `<p class="empty">No items yet. Add one, or import her workbook from Settings.</p>`;
     else if (!list.length) out += `<p class="empty">Nothing matches. Try fewer words.</p>`;
