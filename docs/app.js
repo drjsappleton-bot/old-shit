@@ -151,7 +151,7 @@ const V = {
     const catHit = i => words.length && words.every(w => catName(i.prefix).toLowerCase().includes(w));
     if (words.length) list = list.filter(i => { const h = `${i.tag_no} ${i.title} ${i.description || ''} ${i.source || ''} ${catName(i.prefix)}`.toLowerCase(); return words.every(w => h.includes(w)); });
     const f = { tag: i => i.needs_tag, rep: i => i.out_for_repair, pay: i => i.status === 'sold_awaiting_payment' };
-    const counts = Object.fromEntries(Object.entries(f).map(([k, fn]) => [k, S.items.filter(fn).length]));
+    const counts = Object.fromEntries(Object.entries(f).map(([k, fn]) => [k, list.filter(fn).length])); // counts follow the search
     if (S.filter) list = list.filter(f[S.filter]);
     list.sort((a, b) => (catHit(b) - catHit(a)) || a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
     const shown = list.slice(0, 300);
