@@ -43,11 +43,11 @@ const catName = p => S.categories.find(c => c.prefix === p)?.name || 'Other';
 const itemById = id => S.items.find(i => i.id === id);
 // How long she has had it, from the purchase date to today.
 const onHand = i => {
-  if (!i.purchase_date || !ON_HAND.includes(i.status)) return '';
+  if (!ON_HAND.includes(i.status)) return '';
+  if (!i.purchase_date) return 'undefined';
   const a = new Date(i.purchase_date + 'T12:00:00'), b = new Date();
   const days = Math.floor((b - a) / 864e5); if (days < 0) return '';
-  if (days < 14) return 'under 14 days';
-  if (days < 31) return 'under 1 month';
+  if (days < 31) return `${days} day${days === 1 ? '' : 's'}`;
   let m = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth() - (b.getDate() < a.getDate() ? 1 : 0);
   const y = Math.floor(m / 12); m %= 12;
   return y ? `${y} yr${m ? ` ${m} mo` : ''}` : `${m} mo`;
@@ -196,7 +196,7 @@ const V = {
     for (const i of shown) {
       const c = i.prefix ? `${i.prefix} ${catName(i.prefix)}` : 'Other';
       if (c !== last) { out += `<div class="cat">${esc(c)}</div>`; last = c; }
-      out += `<button class="row" data-i="${i.id}">${thumb(i)}<div><div class="rt">${esc(i.tag_no)} · ${esc(i.title)}</div><div class="rs one">${flags(i) || esc(i.location)}</div></div><div class="rp"><b>${i.list_price != null ? money(i.list_price) : '—'}</b>${onHand(i) ? `<span class="age">on hand ${onHand(i)}</span>` : ''}cost ${money(i.all_in_cost)}</div></button>`;
+      out += `<button class="row" data-i="${i.id}">${thumb(i)}<div><div class="rt">${esc(i.tag_no)} · ${esc(i.title)}</div><div class="rs one">${flags(i) || esc(i.location)}</div></div><div class="rp"><b>${i.list_price != null ? money(i.list_price) : '—'}</b>${onHand(i) === 'undefined' ? `<span class="age undef" data-setdate="${i.id}">on hand undefined</span>` : onHand(i) ? `<span class="age">on hand ${onHand(i)}</span>` : ''}cost ${money(i.all_in_cost)}</div></button>`;
     }
     if (!S.items.length) out += `<p class="empty">No items yet. Add one, or import her workbook from Settings.</p>`;
     else if (!list.length) out += `<p class="empty">Nothing matches. Try fewer words.</p>`;
@@ -218,7 +218,7 @@ const V = {
     <h1 style="margin-top:14px">${esc(i.tag_no)} · ${esc(i.title)}</h1>
     ${i.description ? `<div class="rs">${esc(i.description)}</div>` : ''}<div style="margin-top:8px">${flags(i)}</div>
     <div class="pricetag"><div><div class="lbl">Sticker</div><div class="big">${i.list_price != null ? money(i.list_price) : '—'}</div>${i.list_price != null && num(i.all_in_cost) > 0 ? `<div class="lbl">${Math.round((num(i.list_price) / num(i.all_in_cost) - 1) * 1000) / 10}% over all-in</div>` : ''}</div><div><div class="lbl">All-in cost</div><div class="big">${money(i.all_in_cost)}</div></div><div style="grid-column:1/-1" class="lbl">Breaks even after the ${num(S.settings.nb_fee_pct)}% Nick Brock fee at ${money(breakEven(i))}</div></div>
-    <dl class="kv"><dt>K Goods</dt><dd>${money(i.purchase_price)}</dd><dt>Repair</dt><dd>${money(i.repair_cost)}</dd><dt>Shipping</dt><dd>${money(i.shipping_cost)}</dd><dt>Bought</dt><dd>${esc(fmtDate(i.purchase_date)) || '—'}</dd>${onHand(i) ? `<dt>On hand</dt><dd>${onHand(i)}</dd>` : ''}<dt>Source</dt><dd>${esc(i.source || '—')}</dd><dt>Where</dt><dd>${esc(i.location)}</dd><dt>Status</dt><dd>${esc(STATUS[i.status])}</dd></dl>
+    <dl class="kv"><dt>K Goods</dt><dd>${money(i.purchase_price)}</dd><dt>Repair</dt><dd>${money(i.repair_cost)}</dd><dt>Shipping</dt><dd>${money(i.shipping_cost)}</dd><dt>Bought</dt><dd>${esc(fmtDate(i.purchase_date)) || '—'}</dd>${onHand(i) === 'undefined' ? `<dt>On hand</dt><dd><button class="linkb" data-setdate="${i.id}">undefined · set the purchase date</button></dd>` : onHand(i) ? `<dt>On hand</dt><dd>${onHand(i)}</dd>` : ''}<dt>Source</dt><dd>${esc(i.source || '—')}</dd><dt>Where</dt><dd>${esc(i.location)}</dd><dt>Status</dt><dd>${esc(STATUS[i.status])}</dd></dl>
     <div class="btns"><button class="btn alt" id="printTag">Price tag</button>${i.needs_tag ? `<button class="btn alt" id="tagDone">Tag is made</button>` : '<span></span>'}</div>
     ${open ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair with ${esc(open.repairer)}</b><dl class="kv"><dt>Sent</dt><dd>${esc(fmtDate(open.sent_date))}</dd><dt>Estimate</dt><dd>${open.estimate != null ? money(open.estimate) : 'Not known'}</dd>${open.work ? `<dt>Work</dt><dd>${esc(open.work)}</dd>` : ''}</dl><button class="btn" data-go="back">Mark repaired</button></div>`
       : ON_HAND.includes(i.status) ? `<div class="btns"><button class="btn alt" data-go="move">Move</button><button class="btn alt" data-go="send">Send for repair</button></div>` : ''}
@@ -732,6 +732,21 @@ function askBox(title, text, yes, no) {
     document.getElementById('modalYes').onclick = () => { m.classList.remove('on'); res(true); };
   });
 }
+// Ask for a missing purchase date and save it, so "on hand" can count from it.
+function setPurchaseDate(id) {
+  const i = itemById(id); if (!i) return;
+  const m = document.createElement('div'); m.className = 'modal on';
+  m.innerHTML = `<div class="box"><h2 style="color:var(--ink)">When was it bought?</h2><p>${esc(i.tag_no)} · ${esc(i.title)}</p><div class="field"><label for="pdIn">Purchase date</label><input type="date" id="pdIn" max="${today()}" value="${today()}"></div><p class="err" id="pdErr"></p><button class="btn" id="pdSave">Save date</button><button class="btn alt" id="pdNo" style="margin-top:8px">Cancel</button></div>`;
+  document.body.appendChild(m);
+  const close = () => m.remove();
+  m.querySelector('#pdNo').onclick = close;
+  m.querySelector('#pdSave').onclick = busy(async () => {
+    const v = m.querySelector('#pdIn').value;
+    if (!v) { m.querySelector('#pdErr').textContent = 'Pick a date first.'; return; }
+    await must(sb.from('items').update({ purchase_date: v }).eq('id', id)); await refreshItem(id);
+    close(); toast('Purchase date saved.'); render();
+  });
+}
 async function stevesWarning() {
   document.body.classList.remove('flash'); void document.body.offsetWidth; document.body.classList.add('flash');
   return askBox('Strongly advised against', 'Moving antiques to Steve’s house is ill-advised. Steve has a dog, two left hands and no idea what sancai means. Steve accepts no liability.', 'Do it anyway', 'Never mind');
@@ -787,6 +802,7 @@ async function downloadExcel() {
 
 // ---------- global events ----------
 document.addEventListener('click', e => {
+  const sd = e.target.closest('[data-setdate]'); if (sd) { e.preventDefault(); e.stopPropagation(); return setPurchaseDate(sd.dataset.setdate); }
   const b = e.target.closest('button,[data-i]'); if (!b) return;
   if (b.dataset.i) return go('item', { item: b.dataset.i });
   if (b.dataset.f) { S.filter = S.filter === b.dataset.f ? '' : b.dataset.f; return render(); }
