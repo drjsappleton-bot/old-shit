@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
 // A password-reset link lands here with type=recovery in the address.
-const RECOVERING = /type=recovery/.test(location.hash + location.search);
+const RECOVERING = /type=(recovery|invite)/.test(location.hash + location.search);
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $main = document.getElementById('main');
 const $tabs = document.getElementById('tabs');
@@ -188,7 +188,7 @@ const V = {
     <button class="btn alt" id="forgot" style="margin-top:10px">Forgot password?</button>`;
   },
   reset() {
-    return `<h1>Choose a new password</h1><p class="rs">You came here from the reset email. Pick a new password for this login.</p>
+    return `<h1>Choose a password</h1><p class="rs">You came here from an email link. Pick a password for this login. Your phone or computer can save it for next time.</p>
     <form id="resetForm"><div class="field"><label for="np">New password</label><input id="np" type="password" autocomplete="new-password" minlength="8" required></div>
     <div class="field"><label for="np2">Type it again</label><input id="np2" type="password" autocomplete="new-password" minlength="8" required></div>
     <div class="err" id="resetErr"></div><button class="btn">Save new password</button></form>`;
