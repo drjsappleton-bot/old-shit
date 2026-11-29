@@ -296,7 +296,7 @@ const V = {
     S.tagQueue = S.tagQueue.filter(id => itemById(id));
     const size = TAG_SIZES[localStorage.getItem('tagSize') || '4x3'];
     const needing = S.items.filter(i => i.needs_tag && ON_HAND.includes(i.status) && !S.tagQueue.includes(i.id));
-    return `<h1>Price tags</h1>
+    return `<h1>Price tags</h1><p class="rs">Tags leave off private notes like what she paid, shipping and where it came from. Read the wording before printing.</p>
     ${tip('tags', `<ol><li>This shows the tag for the item you opened. To print several at once, tap <b>Add all that need a tag</b>.</li><li>Check the wording on each tag. Changes are saved to the item, so next time it’s ready.</li><li>Tap <b>Print</b>. Print on card stock and cut along the dotted lines.</li></ol>`)}
     <div class="field"><label for="tsz">Tag size</label><select id="tsz">${Object.entries(TAG_SIZES).map(([k, v]) => `<option value="${k}" ${size === v ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
     ${needing.length ? `<button class="btn alt" id="addNeeding">Add all ${needing.length} that need a tag</button>` : ''}
@@ -644,7 +644,17 @@ const TAG_SIZES = {
   '5x3': { w: 5, h: 3, cols: 1, label: '5 × 3 in (index card), 3 to a page' }
 };
 const saveQueue = () => {}; // the sheet starts fresh each time
-const defaultBlurb = i => i.description || i.title;
+// What a customer may see. Her spreadsheet descriptions mix in private notes (what she paid, shipping,
+// repairer, where it came from, tag numbers), so the default tag text keeps only the descriptive parts.
+const PRIVATE_BIT = /\$|\bpaid\b|\bpd\b|\bcost\b|\bship|\bgift\b|\bhouse\b|\bmom\b|\bbought\b|\bfrom\s+(mom|dad|estate|auction|sale)|\b(ebay|auction|estate sale)\b|^\s*[A-Z]{1,3}\s*:|\b\d+\s*\/\s*\d*\s*BP\b|\bBP\b/i;
+const privateTag = (seg, i) => { const t = seg.trim(); if (!t) return true;
+  if (PRIVATE_BIT.test(t)) return true;
+  if (/^[A-Z]{1,4}\d+[A-Z]?$/i.test(t)) return true; // another tag number, e.g. F125
+  if (i.tag_no && t.toLowerCase() === String(i.tag_no).toLowerCase()) return true;
+  if (i.source && t.toLowerCase().includes(String(i.source).toLowerCase())) return true;
+  return false; };
+const cleanBlurb = (text, i) => (text || '').split(',').filter(seg => !privateTag(seg, i)).map(x => x.trim()).join(', ').replace(/\s+/g, ' ').trim();
+const defaultBlurb = i => cleanBlurb(i.description, i) || cleanBlurb(i.title, i) || i.title || '';
 const defaultCode = i => { const d = i.purchase_date ? new Date(i.purchase_date + 'T12:00:00') : new Date(); return `KC-${i.tag_no}-${d.getMonth() + 1}${String(d.getFullYear()).slice(2)}`; };
 const tagFields = i => ({ blurb: i.tag_blurb || defaultBlurb(i), dims: i.dimensions || '', note: i.tag_price_note || '', code: i.tag_code || defaultCode(i), price: i.list_price });
 const tagHtml = (t, size) => `<div class="ptag" style="width:${size.w}in;height:${size.h}in"><div class="ptag-in">
