@@ -402,7 +402,7 @@ const V = {
     <h2>Repairers</h2>${list('repairer')}
     <div class="two" style="align-items:end"><div class="field"><label for="newRepairer">New repairer</label><input id="newRepairer" placeholder="Name"></div><button class="btn alt" data-addplace="repairer" style="margin:10px 0">+ Add repairer</button></div>
     <div class="rs">Remove takes a name off every list. Items keep their history, and adding the same name again brings it back.</div>
-    ${S.role === 'developer' ? `<h2>Developer</h2><div class="btns"><button class="btn alt" data-go="import">Import workbook</button><button class="btn alt" id="testSnark">Test a Steve pop-up</button><button class="btn alt" id="testTrip">Test a trip pop-up</button></div>` : ''}
+    ${S.role === 'developer' ? `<h2>Developer</h2><div class="btns"><button class="btn alt" data-go="import">Import workbook</button><button class="btn alt" id="testSnark">Test a Steve pop-up</button><button class="btn alt" id="testTrip">Test a trip pop-up</button></div><p class="rs">Christmas go-live: wipe everything added or changed in the app since the workbook import (all the testing), then import Karen’s latest workbook.</p><div class="btns"><button class="btn danger" id="goLive">Go-live reset</button></div>` : ''}
     <h2>Account</h2><button class="btn alt" id="signOut">Sign out of this device</button>`;
   },
   import() {
@@ -644,6 +644,15 @@ const after = {
       S.places = S.places.filter(p => p.id !== row.id).concat(row); toast(`${row.name} added.`); render();
     }));
     const t = document.getElementById('testSnark'); if (t) t.onclick = () => snark('purchase', true);
+    const gl = document.getElementById('goLive'); if (gl) gl.onclick = async () => {
+      let p; try { p = await must(sb.rpc('go_live_preview')); } catch (e) { toast('Could not check: ' + e.message); return; }
+      const n = (k, w) => p[k] ? `${p[k]} ${w}` : '';
+      const list = [n('items_added', 'items added'), n('items_edited', 'items edited'), n('sales_added', 'sales added'), n('sales_edited', 'sales edited'), n('checks_added', 'checks'), n('expenses_added', 'expenses'), n('moves_added', 'moves'), n('repairs_added', 'repairs'), n('photos_added', 'photos')].filter(Boolean);
+      if (!list.length) { toast('Nothing to reset. The data is as imported.'); return; }
+      if (!await askBox('Wipe all testing?', `Since the import: ${list.join(', ')}. All of it will be removed or put back to how it was. A copy is kept in the database archive, but the app will not show it again.`, 'Continue', 'Cancel')) return;
+      if (!await askBox('Are you sure?', 'This is the Christmas go-live step. After it, import Karen’s latest workbook.', 'Yes, wipe the testing', 'Cancel')) return;
+      try { await must(sb.rpc('go_live_reset')); await loadAll(); toast('Testing wiped. Now import her latest workbook.'); render(); } catch (e) { toast('Reset failed: ' + e.message); }
+    };
     const tt = document.getElementById('testTrip'); if (tt) tt.onclick = () => { const p = SNARK.filter(l => l.event === 'trip'); if (p.length) toast(p[Math.floor(Math.random() * p.length)].text, true); };
     document.getElementById('signOut').onclick = async () => { await sb.auth.signOut({ scope: 'local' }); };
   },
