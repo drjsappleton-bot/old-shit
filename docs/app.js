@@ -46,7 +46,8 @@ const onHand = i => {
   if (!i.purchase_date || !ON_HAND.includes(i.status)) return '';
   const a = new Date(i.purchase_date + 'T12:00:00'), b = new Date();
   const days = Math.floor((b - a) / 864e5); if (days < 0) return '';
-  if (days < 31) return `${days} day${days === 1 ? '' : 's'}`;
+  if (days < 14) return 'under 14 days';
+  if (days < 31) return 'under 1 month';
   let m = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth() - (b.getDate() < a.getDate() ? 1 : 0);
   const y = Math.floor(m / 12); m %= 12;
   return y ? `${y} yr${m ? ` ${m} mo` : ''}` : `${m} mo`;
