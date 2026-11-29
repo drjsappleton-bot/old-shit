@@ -72,6 +72,29 @@ def sheet(wb, title, rows):
         ws.append([r[c] for c in cols])
 
 
+def send(msg):
+    user = os.environ['GMAIL_USER'].strip()
+    pw = os.environ['GMAIL_APP_PASSWORD'].replace(' ', '').strip()
+    print(f'Gmail user looks like an address: {"@" in user and " " not in user}; app password length: {len(pw)}')
+    last = None
+    for how in ('ssl', 'starttls'):
+        stage = 'connect'
+        try:
+            smtp = smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=60) if how == 'ssl' else smtplib.SMTP('smtp.gmail.com', 587, timeout=60)
+            with smtp:
+                if how == 'starttls':
+                    smtp.starttls()
+                stage = 'login'
+                smtp.login(user, pw)
+                stage = 'send'
+                smtp.send_message(msg)
+            return
+        except smtplib.SMTPException as e:
+            print(f'Gmail {how} failed at {stage}: {type(e).__name__} {getattr(e, "smtp_code", "")}')
+            last = e
+    raise last
+
+
 def main():
     now = dt.datetime.now(dt.timezone.utc)
     s = api('settings?select=*&id=eq.1')[0]
@@ -132,9 +155,7 @@ def main():
     msg.add_attachment(buf.getvalue(), maintype='application',
                        subtype='vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                        filename=f'Old Shit {stamp}.xlsx')
-    with smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=60) as smtp:
-        smtp.login(os.environ['GMAIL_USER'], os.environ['GMAIL_APP_PASSWORD'])
-        smtp.send_message(msg)
+    send(msg)
     api('settings?id=eq.1', 'PATCH', {'last_backup_at': now.isoformat()})
     print(f'Backup sent: {len(items)} items, {len(sales)} sales, {len(expenses)} expenses, {len(log)} log rows.')
 
