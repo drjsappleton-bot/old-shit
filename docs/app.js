@@ -29,7 +29,7 @@ const ICONS = {
   settings: '<circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
 };
 // Short labels keep the bar from crowding: $+ is money in (Nick Brock checks), $− is money out (expenses).
-const TABS = [['find', 'Home'], ['add', 'Add'], ['checks', '$+', 'Checks, money in'], ['expenses', '$−', 'Expenses, money out'], ['records', 'Records'], ['settings', 'Settings']];
+const TABS = [['find', 'Home'], ['add', 'Add'], ['checks', 'Income', 'Income: Nick Brock checks'], ['expenses', 'Expenses'], ['records', 'Records'], ['settings', 'Settings']];
 
 // ---------- state ----------
 const S = { view: 'find', q: '', filter: '', cat: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: [] };
