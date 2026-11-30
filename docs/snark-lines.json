@@ -344,6 +344,94 @@
     {
       "event": "trip",
       "text": "Steve has started a pool on how much more fits in the car. Monece is losing."
+    },
+    {
+      "event": "purchase",
+      "text": "Another one? Steve is starting to think the antiques are buying you."
+    },
+    {
+      "event": "purchase",
+      "text": "This item has survived wars, floods and the Great Depression. It will not survive Steve's opinion."
+    },
+    {
+      "event": "purchase",
+      "text": "Steve looked it up. \"Patina\" is French for \"dirty.\""
+    },
+    {
+      "event": "purchase",
+      "text": "Steve's appraisal: priceless, in the sense that no one will pay a price for it."
+    },
+    {
+      "event": "purchase",
+      "text": "Fun fact: this cost more than Steve's first car. Steve's first car ran."
+    },
+    {
+      "event": "purchase",
+      "text": "Steve can't tell if this is an heirloom or a hazard. Possibly both."
+    },
+    {
+      "event": "sale",
+      "text": "Somewhere a buyer is explaining this purchase to their spouse. Steve sends his sympathies."
+    },
+    {
+      "event": "sale",
+      "text": "One out the door. Statistically, two more are on their way in."
+    },
+    {
+      "event": "sale",
+      "text": "Sold. Steve would like the buyer's number for his next garage sale."
+    },
+    {
+      "event": "check",
+      "text": "A check! Steve recommends spending it on something modern. Like a chair from this century."
+    },
+    {
+      "event": "check",
+      "text": "The money's in. The antique-free vacation fund thanks you."
+    },
+    {
+      "event": "check",
+      "text": "Nick Brock sends money. Steve sends a reminder that money can also buy new things."
+    },
+    {
+      "event": "repair",
+      "text": "Repaired! Now it's broken in all-new places."
+    },
+    {
+      "event": "repair",
+      "text": "Steve has a theory that some of these were never whole to begin with."
+    },
+    {
+      "event": "repair",
+      "text": "Another repair. Steve is considering a career change to glue."
+    },
+    {
+      "event": "repair",
+      "text": "Back from the shop and looking almost as good as the day it was made. In 1840."
+    },
+    {
+      "event": "move",
+      "text": "Moving it around is the antique version of rearranging deck chairs."
+    },
+    {
+      "event": "move",
+      "text": "Relocated. Steve hopes it enjoys the view, since it's going to be there a while."
+    },
+    {
+      "event": "move",
+      "text": "It's been moved. The dust will catch up in a day or two."
+    },
+    {
+      "event": "storage",
+      "text": "Into storage, where it can be ignored at a monthly rate."
+    },
+    {
+      "event": "storage",
+      "text": "Steve has started calling the storage unit \"the museum nobody visits.\""
+    },
+    {
+      "event": "any",
+      "text": "Steve's commentary is free. Steve's therapy is not."
     }
   ],
   "trips": [
