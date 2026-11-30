@@ -32,7 +32,7 @@ const ICONS = {
 const TABS = [['find', 'Home'], ['add', 'Add'], ['checks', 'Income', 'Income: Nick Brock checks'], ['expenses', 'Expenses'], ['records', 'Records'], ['settings', 'Settings']];
 
 // ---------- state ----------
-const S = { view: 'find', q: '', filter: '', cat: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: [] };
+const S = { view: 'find', q: '', filter: '', cat: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, receipts: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: [] };
 
 const prefixOf = tag => {
   const t = String(tag || '').toUpperCase().trim();
@@ -113,7 +113,7 @@ async function loadAll() {
     must(sb.from('categories').select('*')),
     must(sb.from('places').select('*').order('sort')),
     fetchAll('items'),
-    must(sb.from('photos').select('id,item_id,path,sort').not('item_id', 'is', null).order('sort')),
+    must(sb.from('photos').select('id,item_id,path,sort,kind').not('item_id', 'is', null).order('sort')),
     must(sb.from('members').select('role').eq('user_id', S.session.user.id)),
     must(sb.from('repairs').select('item_id,sent_date,repairer,expected_back').is('returned_date', null)),
     must(sb.from('sales').select('item_id,sale_date').eq('paid', false))
@@ -123,7 +123,7 @@ async function loadAll() {
   Object.assign(S, { settings, categories, places, items: items.filter(i => i.status !== 'deleted') });
   S.loadedAt = Date.now();
   S.role = me[0]?.role || null;
-  S.photos = {}; for (const p of photos) (S.photos[p.item_id] ||= []).push(p.path);
+  S.photos = {}; S.receipts = {}; for (const p of photos) ((p.kind === 'receipt' ? S.receipts : S.photos)[p.item_id] ||= []).push(p.path);
 }
 async function fetchAll(table, select = '*') {
   const out = []; for (let from = 0; ; from += 1000) {
@@ -150,6 +150,14 @@ async function resize(file, max = 1600) {
   const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
+}
+// A receipt can be a picture (made smaller, like photos) or a PDF (kept as is).
+async function addReceipt(itemId, file) {
+  const pdf = file.type === 'application/pdf';
+  const path = `receipts/${itemId}/${crypto.randomUUID()}.${pdf ? 'pdf' : 'jpg'}`;
+  await must(sb.storage.from('photos').upload(path, pdf ? file : await resize(file, 2400), { contentType: pdf ? 'application/pdf' : 'image/jpeg' }));
+  await must(sb.from('photos').insert({ item_id: itemId, path, kind: 'receipt', sort: (S.receipts[itemId] || []).length }));
+  (S.receipts[itemId] ||= []).push(path);
 }
 async function addPhoto(itemId, file) {
   const blob = await resize(file);
@@ -256,7 +264,7 @@ const V = {
   },
   async item() {
     const i = itemById(S.item); if (!i) return go('find');
-    const paths = S.photos[i.id] || []; await signed(paths);
+    const paths = S.photos[i.id] || [], rcpts = S.receipts[i.id] || []; await signed([...paths, ...rcpts]);
     const [repairs, log] = await Promise.all([
       must(sb.from('repairs').select('*').eq('item_id', i.id).order('sent_date', { ascending: false })),
       must(sb.from('change_log').select('*').or(`row_id.eq.${i.id},new_values->>item_id.eq.${i.id}`).order('at', { ascending: false }).limit(50))
@@ -275,6 +283,8 @@ const V = {
       : ON_HAND.includes(i.status) ? `<div class="btns"><button class="btn alt" data-go="move">Move</button><button class="btn alt" data-go="send">Send for repair</button></div>` : ''}
     <div class="btns"><button class="btn alt" data-go="edit">Edit</button>${['in_stock', 'on_hold'].includes(i.status) ? `<button class="btn" data-go="sold">Mark sold</button>` : '<span></span>'}</div>
     <button class="btn alt danger" id="delItem">🗑 Delete item</button>
+    <h2>Receipt</h2>${rcpts.length ? `<div class="rcpts">${rcpts.map((p, k) => p.endsWith('.pdf') ? `<a class="btn alt" href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener">📄 Receipt ${rcpts.length > 1 ? k + 1 : ''} (PDF)</a>` : `<a href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener"><img src="${esc(S.urls[p] || '')}" alt="Receipt ${k + 1} for ${esc(i.tag_no)}"></a>`).join('')}</div><p class="rs">Tap a receipt to see it full size.</p>` : '<p class="rs">No receipt yet.</p>'}
+    <label class="btn alt" style="display:grid;place-items:center;margin-top:8px" for="addRcpt">🧾 ${rcpts.length ? 'Add another receipt' : 'Add receipt'}<input id="addRcpt" type="file" accept="image/*,application/pdf" hidden></label>
     ${realNotes(i) ? `<h2>Notes</h2><div class="rs" style="white-space:pre-wrap">${esc(realNotes(i))}</div>` : ''}
     <h2>History</h2>${log.map(historyLine).join('') || '<div class="rs">No changes yet.</div>'}`;
   },
@@ -429,6 +439,7 @@ function itemForm(i) {
   S.priceMode = edit ? (i.price_mode === 'percent' ? 'percent' : (i.price_mode === 'default' || i.list_price == null) ? 'default' : 'fixed') : (S.priceMode || 'default');
   return `${edit ? `` : ''}<h1>${edit ? 'Edit item' : 'Add item'}</h1>
   ${edit ? '' : `<label class="photo" for="ph">${S.newPhoto ? `<img src="${S.newPhoto.url}" alt="New photo">` : 'Tap to add a photo'}<input id="ph" type="file" accept="image/*"></label>`}
+  ${edit ? '' : `<label class="btn alt" style="display:grid;place-items:center;margin:8px 0" for="rc" id="rcLbl">${S.newReceipt ? '🧾 Receipt added ✓ (tap to change)' : '🧾 Add receipt (optional)'}<input id="rc" type="file" accept="image/*,application/pdf" hidden></label>`}
   <div class="two"><div class="field"><label for="ft">Tag number</label><input id="ft" autocapitalize="characters" autocomplete="off" value="${esc(i?.tag_no)}" placeholder="C172"></div><div class="field"><label for="fp">Purchase price $</label><input id="fp" inputmode="decimal" value="${i?.purchase_price ?? ''}"></div></div>
   <div class="rs" id="tagHint">&nbsp;</div>
   <div class="field"><label for="fn">Short name</label><input id="fn" value="${esc(i?.title)}" placeholder="Bowl, famille rose"></div>
@@ -465,7 +476,7 @@ function historyLine(l) {
   else if (l.table_name === 'moves') what = `Moved ${esc(n.from_location || '')} → ${esc(n.to_location)}`;
   else if (l.table_name === 'repairs') what = l.action === 'INSERT' ? `Sent for repair to ${esc(n.repairer)}${n.estimate != null ? ', estimate ' + money(n.estimate) : ''}` : n.returned_date && !o.returned_date ? `Back from ${esc(n.repairer)}, cost ${money(n.final_cost)}` : 'Repair updated';
   else if (l.table_name === 'sales') what = l.action === 'INSERT' ? `Sold for ${money(n.sale_price)}` : diff(o, n, 'Sale');
-  else if (l.table_name === 'photos') what = 'Photo added';
+  else if (l.table_name === 'photos') what = l.new_values?.kind === 'receipt' ? 'Receipt added' : 'Photo added';
   else if (l.action === 'INSERT') what = `${esc(l.table_name)} added${n.tag_no ? ': ' + esc(n.tag_no) : ''}`;
   else what = diff(o, n, n.tag_no || l.table_name);
   return `<div class="log"><b>${what}</b><br>${esc(when)}</div>`;
@@ -557,6 +568,7 @@ const after = {
   item() {
     const i = itemById(S.item);
     document.getElementById('morePh').onchange = busy(async e => { const f = e.target.files[0]; if (!f) return; toast('Uploading photo…'); await addPhoto(i.id, f); toast('Photo added.'); render(); });
+    document.getElementById('addRcpt').onchange = busy(async e => { const f = e.target.files[0]; if (!f) return; toast('Uploading receipt…'); await addReceipt(i.id, f); toast('Receipt saved.'); render(); });
     document.getElementById('printTag').onclick = () => { S.tagQueue = [i.id]; go('tags'); };
     document.getElementById('delItem').onclick = busy(async () => {
       if (!await askBox('Delete this item?', `${i.tag_no} · ${i.title} will disappear from the app. Its history is kept in Records, so Steve can bring it back if this was a mistake.`, 'Delete it', 'Keep it')) return;
@@ -917,6 +929,8 @@ function wireForm(i) {
   ['fp', 'fr', 'fs', 'fpct', 'fl'].forEach(id => { const el = document.getElementById(id); if (el) el.oninput = updateList; });
   document.querySelectorAll('[data-pm]').forEach(b => b.onclick = () => { S.priceMode = b.dataset.pm; document.querySelectorAll('[data-pm]').forEach(x => x.setAttribute('aria-pressed', x === b)); document.getElementById('pctWrap').hidden = S.priceMode !== 'percent'; document.getElementById('fixWrap').hidden = S.priceMode !== 'fixed'; updateList(); });
   updateList();
+  const rc = document.getElementById('rc');
+  if (rc) rc.onchange = () => { const f = rc.files[0]; if (!f) return; S.newReceipt = f; document.getElementById('rcLbl').firstChild.textContent = '🧾 Receipt added ✓ (tap to change)'; };
   const ph = document.getElementById('ph');
   if (ph) ph.onchange = () => { const f = ph.files[0]; if (!f) return; S.newPhoto = { file: f, url: URL.createObjectURL(f) }; const l = ph.closest('label'); l.querySelector('img')?.remove(); l.firstChild.nodeType === 3 && (l.firstChild.textContent = ''); l.insertAdjacentHTML('afterbegin', `<img src="${S.newPhoto.url}" alt="New photo">`); };
   document.getElementById('saveItem').onclick = busy(async () => {
@@ -936,7 +950,8 @@ function wireForm(i) {
     const saved = await must(sb.from('items').insert(row).select().single());
     S.items.push(saved);
     if (S.newPhoto) { toast('Uploading photo…'); await addPhoto(saved.id, S.newPhoto.file); }
-    S.newPhoto = null; S.priceMode = 'default'; toast(`${tag} saved.`); snark('purchase'); go('item', { item: saved.id });
+    if (S.newReceipt) { toast('Uploading receipt…'); await addReceipt(saved.id, S.newReceipt); }
+    S.newPhoto = null; S.newReceipt = null; S.priceMode = 'default'; toast(`${tag} saved.`); snark('purchase'); go('item', { item: saved.id });
   });
 }
 
@@ -1110,7 +1125,7 @@ async function taxExcel(year) {
   XLSX.utils.book_append_sheet(wb, ws, 'Summary');
   const checkOf = Object.fromEntries(ck.map(c => [c.id, c]));
   XLSX.utils.book_append_sheet(wb, fmt(XLSX.utils.json_to_sheet(ys.map(x => { const i = cost(x); return { 'Sale date': x.sale_date, Tag: i.tag_no, Item: i.title, 'Sold for': num(x.sale_price), 'Nick Brock commission': num(x.nb_fee), 'Card fee': num(x.card_fee), 'Other commission': num(x.extra_comm), 'Net to her': num(x.net), 'Date bought': i.purchase_date, 'She paid': num(i.purchase_price), Repairs: num(i.repair_cost), Shipping: num(i.shipping_cost), 'Total cost': num(i.all_in_cost), Profit: r2(num(x.net) - num(i.all_in_cost)), Paid: x.paid ? 'Yes' : 'Not yet', 'Check date': checkOf[x.check_id]?.check_date || '' }; })), [3, 4, 5, 6, 7, 9, 10, 11, 12, 13], [11, 8, 40, 11, 12, 10, 12, 11, 11, 11, 10, 10, 11, 11, 8, 11]), 'Sales');
-  XLSX.utils.book_append_sheet(wb, fmt(XLSX.utils.json_to_sheet(bought.map(i => ({ 'Date bought': i.purchase_date, Tag: i.tag_no, Item: i.title, 'Bought from': i.source || '', 'She paid': num(i.purchase_price), Repairs: num(i.repair_cost), Shipping: num(i.shipping_cost), 'Total cost': num(i.all_in_cost), 'Status now': STATUS[i.status] || i.status }))), [4, 5, 6, 7], [11, 8, 40, 24, 11, 10, 10, 11, 20]), 'Purchases');
+  XLSX.utils.book_append_sheet(wb, fmt(XLSX.utils.json_to_sheet(bought.map(i => ({ 'Date bought': i.purchase_date, Tag: i.tag_no, Item: i.title, 'Bought from': i.source || '', 'She paid': num(i.purchase_price), Repairs: num(i.repair_cost), Shipping: num(i.shipping_cost), 'Total cost': num(i.all_in_cost), 'Status now': STATUS[i.status] || i.status, 'Receipt in app': (S.receipts[i.id] || []).length ? 'Yes' : 'No' }))), [4, 5, 6, 7], [11, 8, 40, 24, 11, 10, 10, 11, 20, 14]), 'Purchases');
   XLSX.utils.book_append_sheet(wb, fmt(XLSX.utils.json_to_sheet(ex.map(e => ({ Date: e.spent_on, Category: e.category, Amount: num(e.amount), 'Paid to': e.vendor || '', Note: e.note || '' }))), [2], [11, 18, 11, 24, 30]), 'Expenses');
   XLSX.utils.book_append_sheet(wb, fmt(XLSX.utils.json_to_sheet(ck.map(c => ({ 'Date received': c.check_date, 'Check number': c.check_no || '', Amount: num(c.amount), 'Sales it paid': sales.filter(x => x.check_id === c.id).length }))), [2], [13, 13, 11, 13]), 'Nick Brock checks');
   XLSX.utils.book_append_sheet(wb, fmt(XLSX.utils.json_to_sheet(end.sort((a, b) => a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true })).map(i => ({ Tag: i.tag_no, Item: i.title, 'Date bought': i.purchase_date || 'unknown', Location: i.location, 'She paid': num(i.purchase_price), Repairs: num(i.repair_cost), Shipping: num(i.shipping_cost), 'Total cost': num(i.all_in_cost), 'Sticker price': i.list_price == null ? '' : num(i.list_price) }))), [4, 5, 6, 7, 8], [8, 40, 11, 16, 11, 10, 10, 11, 11]), `Inventory ${t.asOf === `${year}-12-31` ? 'Dec 31' : 'today'}`);
@@ -1160,7 +1175,7 @@ document.addEventListener('click', e => {
   if (b.id === 'navBack') return goBack();
   if (b.id === 'navHome') return goHome();
   if (b.dataset.go === 'find' && b.closest('nav') && S.view === 'find') return goHome();
-  if (b.dataset.go) { if (b.dataset.go === 'add') { S.newPhoto = null; S.priceMode = 'default'; } go(b.dataset.go); }
+  if (b.dataset.go) { if (b.dataset.go === 'add') { S.newPhoto = null; S.newReceipt = null; S.priceMode = 'default'; } go(b.dataset.go); }
 });
 let qTimer;
 document.addEventListener('input', e => { if (e.target.id === 'q') { S.q = e.target.value; clearTimeout(qTimer); qTimer = setTimeout(() => { S.focusSearch = true; render(); }, 120); } });
