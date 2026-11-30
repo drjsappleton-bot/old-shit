@@ -379,7 +379,11 @@ const V = {
     const log = await must(sb.from('change_log').select('*').order('at', { ascending: false }).limit(30));
     const onHand = S.items.filter(i => ON_HAND.includes(i.status));
     return `<h1>Records</h1><div class="sum"><dl class="kv"><dt>Items on hand</dt><dd>${onHand.length}</dd><dt>Their all-in cost</dt><dd>${money(onHand.reduce((a, i) => a + num(i.all_in_cost), 0))}</dd><dt>Their sticker prices</dt><dd>${money(onHand.reduce((a, i) => a + num(i.list_price), 0))}</dd></dl></div>
-    <button class="btn" id="dlExcel">Download Excel now</button>
+    <h2>For the CPA</h2><p class="rs">A report for one tax year (January to December): sales, purchases, expenses, Nick Brock checks and inventory, with a one-page summary. Save both files, then email them to the CPA yourself.</p>
+    <div class="field"><label for="taxYear">Tax year</label><select id="taxYear">${taxYears().map(y => `<option ${y === defaultTaxYear() ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
+    <div class="btns"><button class="btn" id="taxXlsx">Download Excel report</button><button class="btn alt" id="taxPdf">Download summary (PDF)</button></div>
+    <h2>Full backup</h2><p class="rs">Everything, all years, in one Excel file.</p>
+    <button class="btn alt" id="dlExcel">Download Excel now</button>
     <div class="sum"><dl class="kv"><dt>Backup email</dt><dd>${S.settings.backup_frequency === 'off' ? 'Off' : esc({ weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly' }[S.settings.backup_frequency])}</dd><dt>Sent to</dt><dd>${esc(S.settings.backup_email || 'not set')}</dd><dt>Last sent</dt><dd>${S.settings.last_backup_at ? esc(fmtDate(S.settings.last_backup_at.slice(0, 10))) : 'not yet'}</dd></dl><div class="rs">The backup goes out on Monday mornings when it’s due, as an Excel file. Download Excel gives you one any time.</div></div>
     <h2>Latest changes</h2>${log.map(historyLine).join('')}`;
   },
@@ -618,7 +622,11 @@ const after = {
     const r = document.getElementById('addRent'); if (r) r.onclick = busy(() => save({ spent_on: today().slice(0, 8) + '01', category: 'Booth rent', amount: num(S.settings.monthly_rent), vendor: 'Nick Brock' }));
     document.getElementById('saveExp').onclick = busy(() => num(val('xa')) > 0 ? save({ spent_on: val('xd') || today(), category: val('xc'), amount: num(val('xa')), vendor: val('xv') || null, note: val('xn') || null }) : toast('Enter an amount.'));
   },
-  records() { document.getElementById('dlExcel').onclick = busy(downloadExcel); },
+  records() {
+    document.getElementById('dlExcel').onclick = busy(downloadExcel);
+    document.getElementById('taxXlsx').onclick = busy(async () => { toast('Building the report…'); await taxExcel(+val('taxYear')); });
+    document.getElementById('taxPdf').onclick = busy(async () => { toast('Building the summary…'); await taxPdf(+val('taxYear')); });
+  },
   settings() {
     document.getElementById('saveSettings').onclick = busy(async () => {
       S.settings = await must(sb.from('settings').update({ default_markup_pct: num(val('s-mk')), nb_fee_pct: num(val('s-nb')), monthly_rent: num(val('s-rent')), backup_frequency: val('s-fq'), backup_email: val('s-be').trim() || null, snark_enabled: document.getElementById('s-sn').checked, show_tips: document.getElementById('s-tips').checked }).eq('id', 1).select().single());
@@ -940,6 +948,137 @@ async function downloadExcel() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ex), 'Expenses');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lg), 'Change log');
   XLSX.writeFile(wb, `Old Shit ${today()}.xlsx`);
+}
+
+// ---------- tax-year report for the CPA ----------
+// Sales count on the sale date. Nick Brock checks are listed by the date
+// received, so the CPA can match them to bank deposits. Each item's cost is
+// what she paid plus repair and shipping (all-in cost).
+const GONE = ['returned', 'given_away', 'kept_personally', 'broken_lost'];
+const r2 = n => Math.round(n * 100) / 100;
+const sum = (a, f) => r2(a.reduce((t, x) => t + num(f(x)), 0));
+function taxYears() {
+  const now = new Date().getFullYear(), ds = S.items.map(i => i.purchase_date).filter(Boolean).sort();
+  const first = Math.max(2015, ds.length ? +ds[0].slice(0, 4) : now);
+  const out = []; for (let y = now; y >= first; y--) out.push(y); return out;
+}
+// January to April she is usually doing last year's taxes.
+const defaultTaxYear = () => { const d = new Date(); return d.getMonth() < 4 ? d.getFullYear() - 1 : d.getFullYear(); };
+
+async function taxData(year) {
+  const y0 = `${year}-01-01`, y1 = `${year}-12-31`, inY = d => !!d && d >= y0 && d <= y1;
+  const [items, sales, expenses, checks] = await Promise.all([fetchAll('items'), fetchAll('sales'), fetchAll('expenses'), fetchAll('nb_checks')]);
+  const live = items.filter(i => i.status !== 'deleted'), byId = Object.fromEntries(items.map(i => [i.id, i]));
+  const asOf = y1 < today() ? y1 : today(), dayBefore = `${year - 1}-12-31`;
+  const soldBy = d => new Set(sales.filter(x => x.sale_date <= d).map(x => x.item_id));
+  const hasSale = new Set(sales.map(x => x.item_id));
+  // On hand on day d: bought by then, not sold by then, not gone (gone dates aren't recorded).
+  // A "sold" item with no sale record is left out rather than counted forever.
+  const invAt = d => { const sold = soldBy(d); return live.filter(i => !GONE.includes(i.status) && (!i.purchase_date || i.purchase_date <= d) && !sold.has(i.id) && !(i.status.startsWith('sold') && !hasSale.has(i.id))); };
+  const ys = sales.filter(x => inY(x.sale_date) && byId[x.item_id]?.status !== 'deleted').sort((a, b) => a.sale_date.localeCompare(b.sale_date));
+  const cost = x => byId[x.item_id] || {};
+  const ex = expenses.filter(e => inY(e.spent_on)).sort((a, b) => a.spent_on.localeCompare(b.spent_on));
+  const ck = checks.filter(c => inY(c.check_date)).sort((a, b) => a.check_date.localeCompare(b.check_date));
+  const bought = live.filter(i => inY(i.purchase_date)).sort((a, b) => a.purchase_date.localeCompare(b.purchase_date));
+  const begin = invAt(dayBefore), end = invAt(asOf);
+  const cats = {}; ex.forEach(e => { cats[e.category] = r2((cats[e.category] || 0) + num(e.amount)); });
+  const t = {
+    year, asOf, salesN: ys.length, gross: sum(ys, x => x.sale_price), nbFee: sum(ys, x => x.nb_fee), card: sum(ys, x => x.card_fee), extra: sum(ys, x => x.extra_comm), net: sum(ys, x => x.net),
+    cogsBuy: sum(ys, x => cost(x).purchase_price), cogsRep: sum(ys, x => cost(x).repair_cost), cogsShip: sum(ys, x => cost(x).shipping_cost), cogs: sum(ys, x => cost(x).all_in_cost),
+    expTotal: sum(ex, e => e.amount), cats,
+    checksN: ck.length, checks: sum(ck, c => c.amount),
+    unpaid: ys.filter(x => !x.paid), boughtN: bought.length, boughtBuy: sum(bought, i => i.purchase_price), boughtRep: sum(bought, i => i.repair_cost), boughtShip: sum(bought, i => i.shipping_cost),
+    beginN: begin.length, beginCost: sum(begin, i => i.all_in_cost), endN: end.length, endCost: sum(end, i => i.all_in_cost),
+    noDate: new Set([...begin, ...end].filter(i => !i.purchase_date).map(i => i.id)).size, gone: live.filter(i => GONE.includes(i.status))
+  };
+  t.grossProfit = r2(t.net - t.cogs); t.netProfit = r2(t.grossProfit - t.expTotal);
+  return { t, ys, cost, ex, ck, bought, end, byId, sales };
+}
+
+function taxSummaryRows(t) {
+  const partial = t.asOf !== `${t.year}-12-31`;
+  return [
+    ['Sales (by sale date)', null],
+    ['Items sold', t.salesN, 'n'], ['Gross sales', t.gross], ['Nick Brock commission', -t.nbFee], ['Credit card fees', -t.card], ['Other commission', -t.extra], ['Net to her from sales', t.net],
+    ['Cost of items sold', null],
+    ['What she paid', t.cogsBuy], ['Repairs', t.cogsRep], ['Shipping', t.cogsShip], ['Total cost of items sold', t.cogs],
+    ['Profit', null],
+    ['Gross profit (net sales minus cost of items sold)', t.grossProfit], ['Business expenses', -t.expTotal], ['Net profit', t.netProfit],
+    ['Business expenses by category', null],
+    ...Object.entries(t.cats).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, v]), ['Total expenses', t.expTotal],
+    ['Money received', null],
+    ['Nick Brock checks received', t.checksN, 'n'], ['Total of those checks', t.checks], [`Sold in ${t.year} but not yet paid`, t.unpaid.length, 'n'], ['Net still owed on those', sum(t.unpaid, x => x.net)],
+    ['Inventory (at cost: paid + repairs + shipping)', null],
+    [`On hand Jan 1, ${t.year}`, t.beginCost], ['Number of items', t.beginN, 'n'],
+    [`Bought in ${t.year}: what she paid`, t.boughtBuy], [`Bought in ${t.year}: repairs`, t.boughtRep], [`Bought in ${t.year}: shipping`, t.boughtShip], ['Number of items bought', t.boughtN, 'n'],
+    [`On hand ${partial ? fmtDate(t.asOf) + ' (today; the year is not over)' : 'Dec 31, ' + t.year}`, t.endCost], ['Number of items', t.endN, 'n']
+  ];
+}
+const TAX_NOTES = t => [
+  'Prepared from the booth records in the Old Shit app. For the CPA to review; this is not tax advice.',
+  'Sales are counted on the sale date. Nick Brock checks are listed by the date received, so they can be matched to bank deposits.',
+  'Each item\'s cost is what she paid plus its repairs and shipping. Repairs and shipping are not repeated under business expenses.',
+  ...(t.noDate ? [`${t.noDate} item${t.noDate > 1 ? 's have' : ' has'} no purchase date and ${t.noDate > 1 ? 'are' : 'is'} counted as on hand at the start of the year.`] : []),
+  ...(t.gone.length ? [`${t.gone.length} item${t.gone.length > 1 ? 's were' : ' was'} returned, given away, kept or broken. The app does not record when, so they are left out of inventory and listed on their own sheet.`] : [])
+];
+
+async function taxExcel(year) {
+  const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
+  const { t, ys, cost, ex, ck, bought, end, sales, byId } = await taxData(year);
+  const wb = XLSX.utils.book_new(), M = '$#,##0.00;[Red]-$#,##0.00';
+  const fmt = (ws, cols, widths) => {
+    const r = XLSX.utils.decode_range(ws['!ref'] || 'A1');
+    for (let R = r.s.r + 1; R <= r.e.r; R++) cols.forEach(C => { const c = ws[XLSX.utils.encode_cell({ r: R, c: C })]; if (c && c.t === 'n') c.z = M; });
+    ws['!cols'] = widths.map(w => ({ wch: w }));
+    return ws;
+  };
+  // Section headings in capitals; money cells get a currency format below.
+  const out = [[`Antiques booth: ${year} tax year`], [`Prepared ${fmtDate(today())}`], []]; taxSummaryRows(t).forEach(([k, v, kind]) => out.push(v === null ? [k.toUpperCase()] : [k, v]));
+  out.push([], ['NOTES'], ...TAX_NOTES(t).map(n => [n]));
+  const ws = XLSX.utils.aoa_to_sheet(out);
+  taxSummaryRows(t).forEach(([, v, kind], k) => { const c = ws[XLSX.utils.encode_cell({ r: 3 + k, c: 1 })]; if (c && c.t === 'n' && kind !== 'n') c.z = M; });
+  ws['!cols'] = [{ wch: 52 }, { wch: 16 }];
+  XLSX.utils.book_append_sheet(wb, ws, 'Summary');
+  const checkOf = Object.fromEntries(ck.map(c => [c.id, c]));
+  XLSX.utils.book_append_sheet(wb, fmt(XLSX.utils.json_to_sheet(ys.map(x => { const i = cost(x); return { 'Sale date': x.sale_date, Tag: i.tag_no, Item: i.title, 'Sold for': num(x.sale_price), 'Nick Brock commission': num(x.nb_fee), 'Card fee': num(x.card_fee), 'Other commission': num(x.extra_comm), 'Net to her': num(x.net), 'Date bought': i.purchase_date, 'She paid': num(i.purchase_price), Repairs: num(i.repair_cost), Shipping: num(i.shipping_cost), 'Total cost': num(i.all_in_cost), Profit: r2(num(x.net) - num(i.all_in_cost)), Paid: x.paid ? 'Yes' : 'Not yet', 'Check date': checkOf[x.check_id]?.check_date || '' }; })), [3, 4, 5, 6, 7, 9, 10, 11, 12, 13], [11, 8, 40, 11, 12, 10, 12, 11, 11, 11, 10, 10, 11, 11, 8, 11]), 'Sales');
+  XLSX.utils.book_append_sheet(wb, fmt(XLSX.utils.json_to_sheet(bought.map(i => ({ 'Date bought': i.purchase_date, Tag: i.tag_no, Item: i.title, 'Bought from': i.source || '', 'She paid': num(i.purchase_price), Repairs: num(i.repair_cost), Shipping: num(i.shipping_cost), 'Total cost': num(i.all_in_cost), 'Status now': STATUS[i.status] || i.status }))), [4, 5, 6, 7], [11, 8, 40, 24, 11, 10, 10, 11, 20]), 'Purchases');
+  XLSX.utils.book_append_sheet(wb, fmt(XLSX.utils.json_to_sheet(ex.map(e => ({ Date: e.spent_on, Category: e.category, Amount: num(e.amount), 'Paid to': e.vendor || '', Note: e.note || '' }))), [2], [11, 18, 11, 24, 30]), 'Expenses');
+  XLSX.utils.book_append_sheet(wb, fmt(XLSX.utils.json_to_sheet(ck.map(c => ({ 'Date received': c.check_date, 'Check number': c.check_no || '', Amount: num(c.amount), 'Sales it paid': sales.filter(x => x.check_id === c.id).length }))), [2], [13, 13, 11, 13]), 'Nick Brock checks');
+  XLSX.utils.book_append_sheet(wb, fmt(XLSX.utils.json_to_sheet(end.sort((a, b) => a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true })).map(i => ({ Tag: i.tag_no, Item: i.title, 'Date bought': i.purchase_date || 'unknown', Location: i.location, 'She paid': num(i.purchase_price), Repairs: num(i.repair_cost), Shipping: num(i.shipping_cost), 'Total cost': num(i.all_in_cost), 'Sticker price': i.list_price == null ? '' : num(i.list_price) }))), [4, 5, 6, 7, 8], [8, 40, 11, 16, 11, 10, 10, 11, 11]), `Inventory ${t.asOf === `${year}-12-31` ? 'Dec 31' : 'today'}`);
+  if (t.gone.length) XLSX.utils.book_append_sheet(wb, fmt(XLSX.utils.json_to_sheet(t.gone.map(i => ({ Tag: i.tag_no, Item: i.title, What: STATUS[i.status], 'Date bought': i.purchase_date || '', 'Total cost': num(i.all_in_cost) }))), [4], [8, 40, 18, 11, 11]), 'Not sold, gone');
+  XLSX.writeFile(wb, `Booth ${year} tax report.xlsx`);
+}
+
+function loadJsPdf() {
+  if (window.jspdf) return Promise.resolve(window.jspdf);
+  return new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'vendor/jspdf.umd.min.js'; sc.onload = () => ok(window.jspdf); sc.onerror = () => no(new Error('Could not load the PDF maker.')); document.head.append(sc); });
+}
+// The PDF's built-in font has no true minus sign, so use a plain hyphen.
+const pdfMoney = v => (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+async function taxPdf(year) {
+  const { jsPDF } = await loadJsPdf();
+  const { t } = await taxData(year);
+  const doc = new jsPDF({ unit: 'pt', format: 'letter' }), L = 54, R = 558, B = 740;
+  let y = 64;
+  const line = (k, v, o = {}) => {
+    if (y > B) { doc.addPage(); y = 64; }
+    doc.setFont('helvetica', o.bold ? 'bold' : 'normal'); doc.setFontSize(o.size || 11);
+    doc.text(k, L + (o.indent || 0), y);
+    if (v != null) doc.text(v, R, y, { align: 'right' });
+    y += o.gap || 17;
+  };
+  line(`Antiques booth: ${year} tax year summary`, null, { bold: true, size: 17, gap: 20 });
+  line(`Prepared ${fmtDate(today())} from the Old Shit app records`, null, { size: 10, gap: 22 });
+  for (const [k, v, kind] of taxSummaryRows(t)) {
+    if (v === null) { y += 6; if (y > B - 50) { doc.addPage(); y = 64; } line(k, null, { bold: true, size: 12, gap: 16 }); doc.setDrawColor(180); doc.line(L, y - 11, R, y - 11); continue; }
+    const strong = /^(Net profit|Net to her|Total cost of items sold|Total expenses|Gross profit)/.test(k);
+    line(k, kind === 'n' ? String(v) : pdfMoney(v), { indent: 10, bold: strong });
+  }
+  y += 10; if (y > B - 70) { doc.addPage(); y = 64; } line('Notes', null, { bold: true, size: 12 });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+  for (const n of TAX_NOTES(t)) { for (const w of doc.splitTextToSize('• ' + n, R - L - 10)) { if (y > B) { doc.addPage(); y = 64; } doc.text(w, L + 10, y); y += 13; } }
+  line('', null, { gap: 6 }); line('Details for every sale, purchase, expense and check are in the Excel report.', null, { size: 9.5 });
+  doc.save(`Booth ${year} tax summary.pdf`);
 }
 
 // ---------- global events ----------
