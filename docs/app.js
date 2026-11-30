@@ -378,7 +378,12 @@ const V = {
   async records() {
     const log = await must(sb.from('change_log').select('*').order('at', { ascending: false }).limit(30));
     const onHand = S.items.filter(i => ON_HAND.includes(i.status));
+    S.rec = await monthData();
     return `<h1>Records</h1><div class="sum"><dl class="kv"><dt>Items on hand</dt><dd>${onHand.length}</dd><dt>Their all-in cost</dt><dd>${money(onHand.reduce((a, i) => a + num(i.all_in_cost), 0))}</dd><dt>Their sticker prices</dt><dd>${money(onHand.reduce((a, i) => a + num(i.list_price), 0))}</dd></dl></div>
+    <h2>Month by month</h2>
+    <div class="field"><label for="recMonth">Month</label><select id="recMonth">${S.rec.months.map(m => `<option value="${m}" ${m === S.recMonth ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></div>
+    <div class="chips" id="recKinds">${REC_KINDS.map(([k, t]) => `<button class="chip" data-reck="${k}" aria-pressed="${k === S.recKind}">${t}</button>`).join('')}</div>
+    <div id="recList">${monthList()}</div>
     <h2>For the CPA</h2><p class="rs">A report for one tax year (January to December): sales, purchases, expenses, Nick Brock checks and inventory, with a one-page summary. Save both files, then email them to the CPA yourself.</p>
     <div class="field"><label for="taxYear">Tax year</label><select id="taxYear">${taxYears().map(y => `<option ${y === defaultTaxYear() ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
     <div class="btns"><button class="btn" id="taxXlsx">Download Excel report</button><button class="btn alt" id="taxPdf">Download summary (PDF)</button></div>
@@ -624,6 +629,9 @@ const after = {
   },
   records() {
     document.getElementById('dlExcel').onclick = busy(downloadExcel);
+    const redo = () => { document.getElementById('recList').innerHTML = monthList(); document.querySelectorAll('[data-reck]').forEach(b => b.setAttribute('aria-pressed', b.dataset.reck === S.recKind)); };
+    document.getElementById('recMonth').onchange = e => { S.recMonth = e.target.value; redo(); };
+    document.getElementById('recKinds').onclick = e => { const b = e.target.closest('[data-reck]'); if (b) { S.recKind = b.dataset.reck; redo(); } };
     document.getElementById('taxXlsx').onclick = busy(async () => { toast('Building the report…'); await taxExcel(+val('taxYear')); });
     document.getElementById('taxPdf').onclick = busy(async () => { toast('Building the summary…'); await taxPdf(+val('taxYear')); });
   },
@@ -948,6 +956,67 @@ async function downloadExcel() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ex), 'Expenses');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lg), 'Change log');
   XLSX.writeFile(wb, `Old Shit ${today()}.xlsx`);
+}
+
+// ---------- Records: month by month ----------
+const REC_KINDS = [['income', 'Income'], ['expenses', 'Expenses'], ['sales', 'Sales'], ['purchases', 'Purchases'], ['repairs', 'Repairs']];
+const monthName = m => new Date(m + '-15T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+async function monthData() {
+  const [sales, expenses, checks, repairs] = await Promise.all([fetchAll('sales'), fetchAll('expenses'), fetchAll('nb_checks'), fetchAll('repairs')]);
+  const live = new Set(S.items.map(i => i.id));
+  const d = { sales: sales.filter(x => live.has(x.item_id)), expenses, checks, repairs: repairs.filter(r => live.has(r.item_id)) };
+  // Months that have anything in them, newest first, always including this month.
+  const ms = new Set([today().slice(0, 7)]);
+  d.sales.forEach(x => ms.add(x.sale_date?.slice(0, 7))); expenses.forEach(e => ms.add(e.spent_on?.slice(0, 7))); checks.forEach(c => ms.add(c.check_date?.slice(0, 7)));
+  d.repairs.forEach(r => { ms.add(r.sent_date?.slice(0, 7)); if (r.returned_date) ms.add(r.returned_date.slice(0, 7)); });
+  S.items.forEach(i => i.purchase_date && ms.add(i.purchase_date.slice(0, 7)));
+  d.months = [...ms].filter(Boolean).sort().reverse();
+  if (!S.recMonth || !d.months.includes(S.recMonth)) S.recMonth = d.months[0];
+  S.recKind ||= 'income';
+  return d;
+}
+function monthList() {
+  const d = S.rec, m = S.recMonth, inM = x => !!x && x.startsWith(m), it = id => itemById(id) || {};
+  const row = (left, sub, right, i) => `<div class="line"${i ? ` data-i="${i}" style="cursor:pointer"` : ''}><span>${left}${sub ? `<br><span class="rs">${sub}</span>` : ''}</span><b>${right}</b></div>`;
+  const total = (label, v) => `<div class="line"><span><b>${label}</b></span><b>${v}</b></div>`;
+  const none = what => `<p class="empty">No ${what} in ${monthName(m)}.</p>`;
+  const byDate = k => (a, b) => (a[k] || '').localeCompare(b[k] || '');
+  if (S.recKind === 'income') {
+    const ck = d.checks.filter(c => inM(c.check_date)).sort(byDate('check_date'));
+    if (!ck.length) return none('Nick Brock checks');
+    return ck.map(c => row(`Nick Brock check${c.check_no ? ' #' + esc(c.check_no) : ''}`, esc(fmtDate(c.check_date)) + ` · paid ${d.sales.filter(x => x.check_id === c.id).length} sale(s)`, money(c.amount))).join('') + total('Total income', money(ck.reduce((a, c) => a + num(c.amount), 0)));
+  }
+  if (S.recKind === 'expenses') {
+    const ex = d.expenses.filter(e => inM(e.spent_on)).sort(byDate('spent_on'));
+    if (!ex.length) return none('expenses');
+    const cats = {}; ex.forEach(e => { cats[e.category] = (cats[e.category] || 0) + num(e.amount); });
+    return ex.map(e => row(esc(e.category) + (e.vendor ? ', ' + esc(e.vendor) : ''), esc(fmtDate(e.spent_on)) + (e.note ? ' · ' + esc(e.note) : ''), money(e.amount))).join('')
+      + total('Total expenses', money(ex.reduce((a, e) => a + num(e.amount), 0)))
+      + (Object.keys(cats).length > 1 ? `<p class="rs" style="margin-top:8px">${Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)} ${money(v)}`).join(' · ')}</p>` : '');
+  }
+  if (S.recKind === 'sales') {
+    const sl = d.sales.filter(x => inM(x.sale_date)).sort(byDate('sale_date'));
+    if (!sl.length) return none('sales');
+    return sl.map(x => { const i = it(x.item_id); return row(`<b>${esc(i.tag_no)}</b> ${esc(i.title)}`, `${esc(fmtDate(x.sale_date))} · net ${money(x.net)} · ${x.paid ? 'paid' : 'waiting on payment'}`, money(x.sale_price), x.item_id); }).join('')
+      + total('Total sold', money(sl.reduce((a, x) => a + num(x.sale_price), 0))) + total('Net to her', money(sl.reduce((a, x) => a + num(x.net), 0)));
+  }
+  if (S.recKind === 'purchases') {
+    const pb = S.items.filter(i => inM(i.purchase_date)).sort(byDate('purchase_date'));
+    if (!pb.length) return none('purchases');
+    return pb.map(i => row(`<b>${esc(i.tag_no)}</b> ${esc(i.title)}`, esc(fmtDate(i.purchase_date)) + (i.source ? ' · from ' + esc(i.source) : ''), money(i.purchase_price), i.id)).join('')
+      + total(`${pb.length} item${pb.length > 1 ? 's' : ''} bought`, money(pb.reduce((a, i) => a + num(i.purchase_price), 0)));
+  }
+  // Repairs: sent this month, and older ones that came back this month.
+  const cost = r => r.final_cost != null ? money(r.final_cost) : r.estimate != null ? `${money(r.estimate)} est.` : 'TBD';
+  const state = r => r.returned_date ? `back ${fmtDate(r.returned_date)}` : `still out${r.expected_back ? ', expected ' + fmtDate(r.expected_back) : ''}`;
+  const sent = d.repairs.filter(r => inM(r.sent_date)).sort(byDate('sent_date'));
+  const back = d.repairs.filter(r => inM(r.returned_date) && !inM(r.sent_date)).sort(byDate('returned_date'));
+  if (!sent.length && !back.length) return none('repairs');
+  const one = r => { const i = it(r.item_id); return row(`<b>${esc(i.tag_no)}</b> ${esc(i.title)}`, `${esc(r.repairer)} · sent ${esc(fmtDate(r.sent_date))} · ${esc(state(r))}${r.work ? ' · ' + esc(r.work) : ''}`, cost(r), r.item_id); };
+  const known = [...sent, ...back].reduce((a, r) => a + num(r.final_cost ?? r.estimate), 0), tbd = [...sent, ...back].filter(r => r.final_cost == null && r.estimate == null).length;
+  return (sent.length ? `<p class="rs" style="margin:6px 0 0"><b>Sent for repair</b></p>` + sent.map(one).join('') : '')
+    + (back.length ? `<p class="rs" style="margin:14px 0 0"><b>Came back this month (sent earlier)</b></p>` + back.map(one).join('') : '')
+    + total('Cost so far (final, or estimate)', money(known)) + (tbd ? `<p class="rs" style="margin-top:6px">${tbd} repair${tbd > 1 ? 's have' : ' has'} no cost entered yet (TBD).</p>` : '');
 }
 
 // ---------- tax-year report for the CPA ----------
