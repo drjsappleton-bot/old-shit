@@ -417,8 +417,7 @@ const V = {
     <div class="field"><label for="s-be">Send backups to</label><input id="s-be" type="email" value="${esc(s.backup_email || '')}"></div>
     <h2>Steve</h2><label class="chk" style="grid-template-columns:minmax(0,1fr) auto"><span>Steve’s commentary<br><span class="rs">${s.snark_enabled ? 'On. He has opinions.' : 'Off. Steve has been silenced.'}</span></span><input type="checkbox" id="s-sn" ${s.snark_enabled ? 'checked' : ''}></label>
     <h2>Help</h2><label class="chk" style="grid-template-columns:minmax(0,1fr) auto"><span>Show how-to tips<br><span class="rs">Step-by-step help on screens like the check stub.</span></span><input type="checkbox" id="s-tips" ${s.show_tips ? 'checked' : ''}></label>
-    <button class="btn" id="saveSettings">Save settings</button>
-    <div class="rs" style="margin-top:8px">Changes apply to new items and sales. Saved sales keep the fee they were saved with.</div>
+    <div class="rs" style="margin-top:8px">Save with the button at the top. Changes apply to new items and sales. Saved sales keep the fee they were saved with.</div>
     <h2>Places</h2>${list('place')}
     <div class="two" style="align-items:end"><div class="field"><label for="newPlace">New place</label><input id="newPlace" placeholder="Storage 6012"></div><button class="btn alt" data-addplace="place" style="margin:10px 0">+ Add place</button></div>
     <h2>Repairers</h2>${list('repairer')}
@@ -659,7 +658,6 @@ const after = {
     const dirty = () => { S.settingsDirty = true; if (top) { top.textContent = 'Save'; top.classList.add('dirty'); } };
     ['s-mk', 's-nb', 's-rent', 's-fq', 's-be', 's-sn', 's-tips'].forEach(id => { const el = document.getElementById(id); el.addEventListener('input', dirty); el.addEventListener('change', dirty); });
     const doSave = busy(() => saveSettings(true));
-    document.getElementById('saveSettings').onclick = doSave;
     if (top) top.onclick = doSave;
     document.querySelectorAll('[data-remove]').forEach(c => c.onclick = busy(async () => {
       const p0 = S.places.find(p => p.id === c.dataset.remove); if (!p0) return;
