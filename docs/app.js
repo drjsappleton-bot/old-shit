@@ -115,7 +115,7 @@ async function loadAll() {
     must(sb.from('categories').select('*')),
     must(sb.from('places').select('*').order('sort')),
     fetchAll('items'),
-    must(sb.from('photos').select('id,item_id,path,sort,kind').not('item_id', 'is', null).order('sort')),
+    must(sb.from('photos').select('id,item_id,path,sort,kind,taken_at,orig_name').not('item_id', 'is', null).order('sort')),
     must(sb.from('members').select('role').eq('user_id', S.session.user.id)),
     must(sb.from('repairs').select('item_id,sent_date,repairer,expected_back').is('returned_date', null)),
     must(sb.from('sales').select('item_id,sale_date').eq('paid', false))
@@ -125,7 +125,7 @@ async function loadAll() {
   Object.assign(S, { settings, categories, places, items: items.filter(i => i.status !== 'deleted') });
   S.loadedAt = Date.now();
   S.role = me[0]?.role || null;
-  S.photos = {}; S.receipts = {}; for (const p of photos) ((p.kind === 'receipt' ? S.receipts : S.photos)[p.item_id] ||= []).push(p.path);
+  S.photos = {}; S.receipts = {}; S.photoInfo = {}; for (const p of photos) { ((p.kind === 'receipt' ? S.receipts : S.photos)[p.item_id] ||= []).push(p.path); S.photoInfo[p.path] = p; }
 }
 async function fetchAll(table, select = '*') {
   const out = []; for (let from = 0; ; from += 1000) {
@@ -187,21 +187,48 @@ async function resize(file, max = 1600, quality = 0.82) {
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return new Promise(r => c.toBlob(r, 'image/jpeg', quality));
 }
+// When the picture was taken, from the photo's own camera data (EXIF), if the
+// phone passed it along. Shrinking a photo drops that data, so read it first.
+async function takenAt(file) {
+  try {
+    const v = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
+    if (v.getUint16(0) !== 0xFFD8) return null;
+    for (let o = 2; o + 4 < v.byteLength;) {
+      const m = v.getUint16(o), len = v.getUint16(o + 2);
+      if (m === 0xFFE1 && v.getUint32(o + 4) === 0x45786966) {
+        const t = o + 10, le = v.getUint16(t) === 0x4949, u16 = x => v.getUint16(t + x, le), u32 = x => v.getUint32(t + x, le);
+        const tags = ifd => { const n = u16(ifd), out = {}; for (let k = 0; k < n; k++) { const e = ifd + 2 + k * 12; out[u16(e)] = e; } return out; };
+        const ascii = e => { let r = ''; for (let k = 0; k < 19; k++) r += String.fromCharCode(v.getUint8(t + u32(e + 8) + k)); return r; };
+        const t0 = tags(u32(4)), ex = t0[0x8769] ? tags(u32(t0[0x8769] + 8)) : {};
+        const e = ex[0x9003] || ex[0x9004] || t0[0x0132]; if (!e) return null;
+        const d = ascii(e).match(/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/); if (!d) return null;
+        const when = new Date(+d[1], d[2] - 1, +d[3], +d[4], +d[5], +d[6]);
+        return isNaN(when) ? null : when.toISOString();
+      }
+      if ((m & 0xFF00) !== 0xFF00) return null; o += 2 + len;
+    }
+  } catch { }
+  return null;
+}
+const origName = f => f.name && !/^image\.(jpe?g|png|heic)$/i.test(f.name) ? f.name : null;
 // A receipt can be a picture (made smaller, like photos) or a PDF (kept as is).
 async function addReceipt(itemId, file) {
   const pdf = file.type === 'application/pdf';
   const path = `receipts/${itemId}/${crypto.randomUUID()}.${pdf ? 'pdf' : 'jpg'}`;
+  const taken_at = pdf ? null : await takenAt(file);
   await must(sb.storage.from('photos').upload(path, pdf ? file : await resize(file, 2400), { contentType: pdf ? 'application/pdf' : 'image/jpeg' }));
-  await must(sb.from('photos').insert({ item_id: itemId, path, kind: 'receipt', sort: (S.receipts[itemId] || []).length }));
-  (S.receipts[itemId] ||= []).push(path);
+  const row = await must(sb.from('photos').insert({ item_id: itemId, path, kind: 'receipt', sort: (S.receipts[itemId] || []).length, taken_at, orig_name: origName(file) }).select().single());
+  (S.receipts[itemId] ||= []).push(path); S.photoInfo[path] = row;
 }
+// Item photos go under items/, each with a small copy for lists.
 async function addPhoto(itemId, file) {
+  const taken_at = await takenAt(file);
   const blob = await resize(file);
-  const path = `${itemId}/${crypto.randomUUID()}.jpg`;
+  const path = `items/${itemId}/${crypto.randomUUID()}.jpg`;
   await must(sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg' }));
   await sb.storage.from('photos').upload(small(path), await resize(blob, 320, 0.7), { contentType: 'image/jpeg' }).catch(() => {});
-  await must(sb.from('photos').insert({ item_id: itemId, path, sort: (S.photos[itemId] || []).length }));
-  (S.photos[itemId] ||= []).push(path);
+  const row = await must(sb.from('photos').insert({ item_id: itemId, path, sort: (S.photos[itemId] || []).length, taken_at, orig_name: origName(file) }).select().single());
+  (S.photos[itemId] ||= []).push(path); S.photoInfo[path] = row;
 }
 
 // ---------- rendering ----------
@@ -310,7 +337,7 @@ const V = {
     const open = repairs.find(r => !r.returned_date);
     S.openRepair = open || null;
     return `
-    <div class="hero">${paths.length ? paths.map(p => `<img src="${esc(S.urls[p] || '')}" alt="Photo of ${esc(i.title)}">`).join('') : `<div class="ph" style="background:${CAT_COLORS[i.prefix] || '#555'}">${esc(i.tag_no)}</div>`}</div>
+    <div class="hero">${paths.length ? paths.map(p => `<a href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener"><img src="${esc(S.urls[p] || '')}" alt="Photo of ${esc(i.title)}"></a>`).join('') : `<div class="ph" style="background:${CAT_COLORS[i.prefix] || '#555'}">${esc(i.tag_no)}</div>`}</div>${paths.length ? `<div class="rs" style="margin-top:6px">Tap a photo to see it full size and zoom.${(() => { const t = paths.map(p => S.photoInfo?.[p]?.taken_at).filter(Boolean); return t.length ? ` Original${t.length > 1 ? 's' : ''} taken ${t.map(x => new Date(x).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })).join('; ')}. Find ${t.length > 1 ? 'them' : 'it'} in Photos by that date.` : ''; })()}</div>` : ''}
     <label class="btn alt" style="display:grid;place-items:center;margin-top:8px" for="morePh">+ Add photo<input id="morePh" type="file" accept="image/*" hidden></label>
     <h1 style="margin-top:14px">${esc(i.tag_no)} · ${esc(i.title)}</h1>
     ${i.description ? `<div class="rs">${esc(i.description)}</div>` : ''}<div style="margin-top:8px">${flags(i)}</div>
@@ -458,6 +485,7 @@ const V = {
     <h2>Repairers</h2>${list('repairer')}
     <div class="two" style="align-items:end"><div class="field"><label for="newRepairer">New repairer</label><input id="newRepairer" placeholder="Name"></div><button class="btn alt" data-addplace="repairer" style="margin:10px 0">+ Add repairer</button></div>
     <div class="rs">Remove takes a name off every list. Items keep their history, and adding the same name again brings it back.</div>
+    <h2>Photo storage</h2><div id="stor" class="rs">Checking…</div>
     ${S.role === 'developer' ? `<h2>Developer</h2><div class="btns"><button class="btn alt" data-go="import">Import workbook</button><button class="btn alt" id="testSnark">Test a Steve pop-up</button><button class="btn alt" id="testTrip">Test a trip pop-up</button></div><p class="rs">Christmas go-live: wipe everything added or changed in the app since the workbook import (all the testing), then import Karen’s latest workbook.</p><div class="btns"><button class="btn danger" id="goLive">Go-live reset</button></div>` : ''}
     <h2>Account</h2><button class="btn alt" id="signOut">Sign out of this device</button>`;
   },
@@ -688,6 +716,13 @@ const after = {
   },
   settings() {
     S.settingsDirty = false;
+    // Space used by pictures and backups, out of the free plan's 1 GB.
+    sb.rpc('storage_usage').then(({ data, error }) => {
+      const el = document.getElementById('stor'); if (!el) return;
+      if (error || !data) return el.textContent = 'Could not check storage just now.';
+      const mb = b => (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + ' MB', total = data.reduce((a, r) => a + Number(r.bytes), 0);
+      el.outerHTML = `<dl class="kv">${data.map(r => `<dt>${esc(r.kind)} (${r.files})</dt><dd>${mb(Number(r.bytes))}</dd>`).join('')}<dt><b>Total</b></dt><dd><b>${mb(total)}</b> of 1,024 MB (${Math.round(total / 10737418.24)}%)</dd></dl>`;
+    });
     const top = document.getElementById('topSave');
     // Any change lights up the Save button in the top bar, which stays put while she scrolls.
     const dirty = () => { S.settingsDirty = true; if (top) { top.textContent = 'Save'; top.classList.add('dirty'); } };
