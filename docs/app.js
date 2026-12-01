@@ -440,7 +440,8 @@ function itemForm(i) {
   return `${edit ? `` : ''}<h1>${edit ? 'Edit item' : 'Add item'}</h1>
   ${edit ? '' : `<label class="photo" for="ph">${S.newPhoto ? `<img src="${S.newPhoto.url}" alt="New photo">` : 'Tap to add a photo'}<input id="ph" type="file" accept="image/*"></label>`}
   ${edit ? '' : `<label class="btn alt" style="display:grid;place-items:center;margin:8px 0" for="rc" id="rcLbl">${S.newReceipt ? '🧾 Receipt added ✓ (tap to change)' : '🧾 Add receipt (optional)'}<input id="rc" type="file" accept="image/*,application/pdf" hidden></label>`}
-  <div class="two"><div class="field"><label for="ft">Tag number</label><input id="ft" autocapitalize="characters" autocomplete="off" value="${esc(i?.tag_no)}" placeholder="C172"></div><div class="field"><label for="fp">Purchase price $</label><input id="fp" inputmode="decimal" value="${i?.purchase_price ?? ''}"></div></div>
+  ${edit ? '' : `<div class="field"><label for="ftype">Item type</label><select id="ftype"><option value="">Choose a type…</option>${S.categories.slice().sort((a, b) => a.name.localeCompare(b.name) || a.prefix.localeCompare(b.prefix)).map(c => `<option value="${esc(c.prefix)}">${esc(c.name)} (${esc(c.prefix)})</option>`).join('')}</select></div>`}
+  <div class="two"><div class="field"><label for="ft">Tag number</label><input id="ft" autocapitalize="characters" autocomplete="off" value="${esc(i?.tag_no)}" placeholder="${edit ? 'C172' : 'Choose a type first'}"></div><div class="field"><label for="fp">Purchase price $</label><input id="fp" inputmode="decimal" value="${i?.purchase_price ?? ''}"></div></div>
   <div class="rs" id="tagHint">&nbsp;</div>
   <div class="field"><label for="fn">Short name</label><input id="fn" value="${esc(i?.title)}" placeholder="Bowl, famille rose"></div>
   <div class="field"><label for="fsrc">Source (seller or auction)</label><input id="fsrc" value="${esc(i?.source)}" placeholder="Leland Little, lot 212"></div>
@@ -926,6 +927,15 @@ function wireForm(i) {
     document.getElementById('tagHint').innerHTML = dup ? `<span class="neg">${esc(t)} already exists.</span>` : used.length ? `Last ${esc(p)} used: ${esc(used[used.length - 1])}` : p ? `No ${esc(p)} items yet${prefixOf(t) ? '' : ' (new prefix)'}` : '&nbsp;';
   };
   ft.oninput = hint; hint();
+  // Choosing the item type fills in the next free tag number for that type.
+  // Deleted items still hold their numbers, so ask the database, not just the list on screen.
+  const ftype = document.getElementById('ftype');
+  if (ftype) ftype.onchange = busy(async () => {
+    const p = ftype.value; if (!p) return;
+    const rows = await must(sb.from('items').select('tag_no').eq('prefix', p));
+    const n = Math.max(0, ...rows.map(r => r.tag_no.toUpperCase()).filter(t => t.startsWith(p)).map(t => parseInt(t.slice(p.length), 10)).filter(Number.isFinite));
+    ft.value = p + (n + 1); hint();
+  });
   ['fp', 'fr', 'fs', 'fpct', 'fl'].forEach(id => { const el = document.getElementById(id); if (el) el.oninput = updateList; });
   document.querySelectorAll('[data-pm]').forEach(b => b.onclick = () => { S.priceMode = b.dataset.pm; document.querySelectorAll('[data-pm]').forEach(x => x.setAttribute('aria-pressed', x === b)); document.getElementById('pctWrap').hidden = S.priceMode !== 'percent'; document.getElementById('fixWrap').hidden = S.priceMode !== 'fixed'; updateList(); });
   updateList();
