@@ -139,19 +139,53 @@ async function refreshItem(id) {
   if (row.status === 'deleted') { if (k >= 0) S.items.splice(k, 1); } else if (k >= 0) S.items[k] = row; else S.items.push(row);
   return row;
 }
+// Photo links last 7 days and are remembered on the phone, so the same link is
+// used again and the phone can show its saved copy instead of downloading again.
+const URL_DAYS = 7, URL_KEY = 'photo-urls';
+const urlCache = (() => { try { return JSON.parse(localStorage.getItem(URL_KEY)) || {}; } catch { return {}; } })();
 async function signed(paths) {
-  const need = paths.filter(p => !S.urls[p]);
-  if (need.length) {
-    const { data } = await sb.storage.from('photos').createSignedUrls(need, 3600 * 12);
-    for (const d of data || []) if (d.signedUrl) S.urls[d.path] = d.signedUrl;
+  const now = Date.now(), fresh = p => urlCache[p] && urlCache[p][1] - now > 864e5;
+  for (const p of paths) if (!S.urls[p] && fresh(p)) S.urls[p] = urlCache[p][0];
+  const need = [...new Set(paths.filter(p => !S.urls[p] && !S.noThumb.has(p)))];
+  if (!need.length) return;
+  const { data } = await sb.storage.from('photos').createSignedUrls(need, 86400 * URL_DAYS);
+  for (const d of data || []) {
+    if (d.signedUrl) { S.urls[d.path] = d.signedUrl; urlCache[d.path] = [d.signedUrl, now + 864e5 * URL_DAYS]; }
+    else if (d.path?.startsWith(THUMB)) S.noThumb.add(d.path);
   }
+  for (const k in urlCache) if (urlCache[k][1] < now) delete urlCache[k];
+  try { localStorage.setItem(URL_KEY, JSON.stringify(urlCache)); } catch { }
 }
-async function resize(file, max = 1600) {
+// Lists show a small copy of each photo (about 30 KB instead of a few hundred).
+// It sits beside the full photo under thumbs/. Older photos without one get it
+// made in the background, a few at a time.
+const THUMB = 'thumbs/', small = p => THUMB + p;
+S.noThumb = new Set();
+const smallUrl = p => S.urls[small(p)] || S.urls[p];
+async function signedSmall(paths) {
+  await signed(paths.map(small));
+  const missing = paths.filter(p => !S.urls[small(p)]);
+  if (missing.length) { await signed(missing); makeSmall(missing); }
+}
+let making = false;
+async function makeSmall(paths) {
+  if (making) return; making = true;
+  try {
+    for (const p of paths.slice(0, 40)) {
+      if (!S.urls[p]) continue;
+      const blob = await fetch(S.urls[p]).then(r => r.ok ? r.blob() : null).catch(() => null); if (!blob) continue;
+      const t = await resize(blob, 320, 0.7).catch(() => null); if (!t) continue;
+      const { error } = await sb.storage.from('photos').upload(small(p), t, { contentType: 'image/jpeg' });
+      if (!error || /exist/i.test(error.message || '')) S.noThumb.delete(small(p));
+    }
+  } finally { making = false; }
+}
+async function resize(file, max = 1600, quality = 0.82) {
   const img = await createImageBitmap(file);
   const k = Math.min(1, max / Math.max(img.width, img.height));
   const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
+  return new Promise(r => c.toBlob(r, 'image/jpeg', quality));
 }
 // A receipt can be a picture (made smaller, like photos) or a PDF (kept as is).
 async function addReceipt(itemId, file) {
@@ -165,6 +199,7 @@ async function addPhoto(itemId, file) {
   const blob = await resize(file);
   const path = `${itemId}/${crypto.randomUUID()}.jpg`;
   await must(sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg' }));
+  await sb.storage.from('photos').upload(small(path), await resize(blob, 320, 0.7), { contentType: 'image/jpeg' }).catch(() => {});
   await must(sb.from('photos').insert({ item_id: itemId, path, sort: (S.photos[itemId] || []).length }));
   (S.photos[itemId] ||= []).push(path);
 }
@@ -190,7 +225,7 @@ const fullDesc = i => { const t = (i.title || '').trim(), d = (i.description || 
   if (!d) return t; if (d.toLowerCase().startsWith(t.toLowerCase())) return d; return t ? `${t}. ${d}` : d; };
 const repairAt = i => S.repairer?.[i.id] || (i.location && !S.places.some(p => p.kind === 'place' && p.name === i.location) ? i.location : '');
 const flags = i => [i.needs_tag && flag('f-tag', 'Needs tag', flagAge.tag(i), 30), i.out_for_repair && flag('f-rep', (repairMismatch(i) ? '⚠️ ' : '') + 'Out for repair' + (repairAt(i) ? ' at ' + esc(repairAt(i)) : ''), flagAge.rep(i), repairLimit(i)), i.status === 'sold_awaiting_payment' && flag('f-pay', 'Waiting on payment', flagAge.pay(i), 30)].filter(Boolean).join('');
-const thumb = i => { const p = (S.photos[i.id] || [])[0]; const pre = i.prefix || '?'; return `<div class="th" style="background:${CAT_COLORS[pre] || '#555'}">${p && S.urls[p] ? `<img src="${esc(S.urls[p])}" alt="">` : esc(pre)}</div>`; };
+const thumb = i => { const p = (S.photos[i.id] || [])[0]; const pre = i.prefix || '?'; return `<div class="th" style="background:${CAT_COLORS[pre] || '#555'}">${p && smallUrl(p) ? `<img src="${esc(smallUrl(p))}" alt="">` : esc(pre)}</div>`; };
 const tabFor = v => ({ reset: 'settings', canva: 'find', tags: 'find', item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
 
 function render() {
@@ -249,7 +284,7 @@ const V = {
       let r = 0; for (const w of words) r += t.includes(' ' + w) ? 8 : t.includes(w) ? 6 : d.includes(' ' + w) ? 4 : d.includes(w) ? 3 : 1; return r; };
     list.sort((a, b) => (rank(b) - rank(a)) || (catHit(b) - catHit(a)) || a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
     const shown = list.slice(0, 300);
-    signed(shown.map(i => (S.photos[i.id] || [])[0]).filter(Boolean)).then(() => { for (const im of shown) { const p = (S.photos[im.id] || [])[0]; const el = document.querySelector(`[data-i="${im.id}"] .th`); if (p && S.urls[p] && el && !el.querySelector('img')) el.innerHTML = `<img src="${esc(S.urls[p])}" alt="">`; } });
+    signedSmall(shown.map(i => (S.photos[i.id] || [])[0]).filter(Boolean)).then(() => { for (const im of shown) { const p = (S.photos[im.id] || [])[0]; const el = document.querySelector(`[data-i="${im.id}"] .th`); if (p && smallUrl(p) && el && !el.querySelector('img')) el.innerHTML = `<img src="${esc(smallUrl(p))}" alt="" loading="lazy">`; } });
     let out = `<h1>Home</h1><div class="search"><svg width="18" height="18" viewBox="0 0 24 24">${ICONS.find}</svg><input id="q" type="search" placeholder="Tag or words, e.g. chinese bowl" value="${esc(S.q)}" aria-label="Search items" autocomplete="off"></div>
     <div class="field" style="margin:10px 0 0"><label for="catSel">Show</label><select id="catSel"><option value="">All categories</option>${S.categories.slice().sort((a, b) => a.name.localeCompare(b.name) || a.prefix.localeCompare(b.prefix)).map(c => { const n = S.items.filter(i => i.prefix === c.prefix && (S.showSold || ON_HAND.includes(i.status))).length; return n || S.cat === c.prefix ? `<option value="${esc(c.prefix)}" ${S.cat === c.prefix ? 'selected' : ''}>${esc(c.name)} (${esc(c.prefix)}) · ${n}</option>` : ''; }).join('')}</select></div>
     <div class="chips"><button class="chip" data-f="tag" aria-pressed="${S.filter === 'tag'}">Needs tag<b>${counts.tag}</b></button><button class="chip" data-f="rep" aria-pressed="${S.filter === 'rep'}">Out for repair<b>${counts.rep}</b></button><button class="chip" data-f="pay" aria-pressed="${S.filter === 'pay'}">Waiting on payment<b>${counts.pay}</b></button><button class="chip" id="showSold" aria-pressed="${S.showSold}">Include sold</button></div>`;
