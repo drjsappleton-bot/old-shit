@@ -283,8 +283,8 @@ const V = {
       : ON_HAND.includes(i.status) ? `<div class="btns"><button class="btn alt" data-go="move">Move</button><button class="btn alt" data-go="send">Send for repair</button></div>` : ''}
     <div class="btns"><button class="btn alt" data-go="edit">Edit</button>${['in_stock', 'on_hold'].includes(i.status) ? `<button class="btn" data-go="sold">Mark sold</button>` : '<span></span>'}</div>
     <button class="btn alt danger" id="delItem">🗑 Delete item</button>
-    <h2>Receipt</h2>${rcpts.length ? `<div class="rcpts">${rcpts.map((p, k) => p.endsWith('.pdf') ? `<a class="btn alt" href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener">📄 Receipt ${rcpts.length > 1 ? k + 1 : ''} (PDF)</a>` : `<a href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener"><img src="${esc(S.urls[p] || '')}" alt="Receipt ${k + 1} for ${esc(i.tag_no)}"></a>`).join('')}</div><p class="rs">Tap a receipt to see it full size.</p>` : '<p class="rs">No receipt yet.</p>'}
-    <label class="btn alt" style="display:grid;place-items:center;margin-top:8px" for="addRcpt">🧾 ${rcpts.length ? 'Add another receipt' : 'Add receipt'}<input id="addRcpt" type="file" accept="image/*,application/pdf" hidden></label>
+    <h2>Purchase receipt</h2>${rcpts.length ? `<div class="rcpts">${rcpts.map((p, k) => p.endsWith('.pdf') ? `<a class="btn alt" href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener">📄 Purchase receipt ${rcpts.length > 1 ? k + 1 : ''} (PDF)</a>` : `<a href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener"><img src="${esc(S.urls[p] || '')}" alt="Purchase receipt ${k + 1} for ${esc(i.tag_no)}"></a>`).join('')}</div><p class="rs">Tap a receipt to see it full size.</p>` : '<p class="rs">No receipt yet.</p>'}
+    <label class="btn alt" style="display:grid;place-items:center;margin-top:8px" for="addRcpt">🧾 ${rcpts.length ? 'Add another purchase receipt' : 'Add purchase receipt'}<input id="addRcpt" type="file" accept="image/*,application/pdf" hidden></label>
     ${realNotes(i) ? `<h2>Notes</h2><div class="rs" style="white-space:pre-wrap">${esc(realNotes(i))}</div>` : ''}
     <h2>History</h2>${log.map(historyLine).join('') || '<div class="rs">No changes yet.</div>'}`;
   },
@@ -439,8 +439,9 @@ function itemForm(i) {
   S.priceMode = edit ? (i.price_mode === 'percent' ? 'percent' : (i.price_mode === 'default' || i.list_price == null) ? 'default' : 'fixed') : (S.priceMode || 'default');
   return `${edit ? `` : ''}<h1>${edit ? 'Edit item' : 'Add item'}</h1>
   ${edit ? '' : `<label class="photo" for="ph">${S.newPhoto ? `<img src="${S.newPhoto.url}" alt="New photo">` : 'Tap to add a photo'}<input id="ph" type="file" accept="image/*"></label>`}
-  ${edit ? '' : `<label class="btn alt" style="display:grid;place-items:center;margin:8px 0" for="rc" id="rcLbl">${S.newReceipt ? '🧾 Receipt added ✓ (tap to change)' : '🧾 Add receipt (optional)'}<input id="rc" type="file" accept="image/*,application/pdf" hidden></label>`}
-  ${edit ? '' : `<div class="field"><label for="ftype">Item type</label><select id="ftype"><option value="">Choose a type…</option>${S.categories.slice().sort((a, b) => a.name.localeCompare(b.name) || a.prefix.localeCompare(b.prefix)).map(c => `<option value="${esc(c.prefix)}">${esc(c.name)} (${esc(c.prefix)})</option>`).join('')}</select></div>`}
+  ${edit ? '' : `<label class="btn alt" style="display:grid;place-items:center;margin:8px 0" for="rc" id="rcLbl">${S.newReceipt ? '🧾 Purchase receipt added ✓ (tap to change)' : '🧾 Add purchase receipt (optional)'}<input id="rc" type="file" accept="image/*,application/pdf" hidden></label>`}
+  ${edit ? '' : `<div class="field"><label for="ftype">Item type</label><select id="ftype"><option value="">Choose a type…</option>${S.categories.slice().sort((a, b) => a.name.localeCompare(b.name) || a.prefix.localeCompare(b.prefix)).map(c => `<option value="${esc(c.prefix)}">${esc(c.name)} (${esc(c.prefix)})</option>`).join('')}<option value="__add">+ Add a new type…</option></select></div>
+  <div id="newTypeWrap" hidden><div class="two"><div class="field"><label for="ntName">New type name</label><input id="ntName" placeholder="Sterling silver"></div><div class="field"><label for="ntCode">Tag letters (1 to 3)</label><input id="ntCode" maxlength="3" autocapitalize="characters" autocomplete="off" placeholder="SS"></div></div></div>`}
   <div class="two"><div class="field"><label for="ft">Tag number</label><input id="ft" autocapitalize="characters" autocomplete="off" value="${esc(i?.tag_no)}" placeholder="${edit ? 'C172' : 'Choose a type first'}"></div><div class="field"><label for="fp">Purchase price $</label><input id="fp" inputmode="decimal" value="${i?.purchase_price ?? ''}"></div></div>
   <div class="rs" id="tagHint">&nbsp;</div>
   <div class="field"><label for="fn">Short name</label><input id="fn" value="${esc(i?.title)}" placeholder="Bowl, famille rose"></div>
@@ -477,7 +478,7 @@ function historyLine(l) {
   else if (l.table_name === 'moves') what = `Moved ${esc(n.from_location || '')} → ${esc(n.to_location)}`;
   else if (l.table_name === 'repairs') what = l.action === 'INSERT' ? `Sent for repair to ${esc(n.repairer)}${n.estimate != null ? ', estimate ' + money(n.estimate) : ''}` : n.returned_date && !o.returned_date ? `Back from ${esc(n.repairer)}, cost ${money(n.final_cost)}` : 'Repair updated';
   else if (l.table_name === 'sales') what = l.action === 'INSERT' ? `Sold for ${money(n.sale_price)}` : diff(o, n, 'Sale');
-  else if (l.table_name === 'photos') what = l.new_values?.kind === 'receipt' ? 'Receipt added' : 'Photo added';
+  else if (l.table_name === 'photos') what = l.new_values?.kind === 'receipt' ? 'Purchase receipt added' : 'Photo added';
   else if (l.action === 'INSERT') what = `${esc(l.table_name)} added${n.tag_no ? ': ' + esc(n.tag_no) : ''}`;
   else what = diff(o, n, n.tag_no || l.table_name);
   return `<div class="log"><b>${what}</b><br>${esc(when)}</div>`;
@@ -569,7 +570,7 @@ const after = {
   item() {
     const i = itemById(S.item);
     document.getElementById('morePh').onchange = busy(async e => { const f = e.target.files[0]; if (!f) return; toast('Uploading photo…'); await addPhoto(i.id, f); toast('Photo added.'); render(); });
-    document.getElementById('addRcpt').onchange = busy(async e => { const f = e.target.files[0]; if (!f) return; toast('Uploading receipt…'); await addReceipt(i.id, f); toast('Receipt saved.'); render(); });
+    document.getElementById('addRcpt').onchange = busy(async e => { const f = e.target.files[0]; if (!f) return; toast('Uploading purchase receipt…'); await addReceipt(i.id, f); toast('Purchase receipt saved.'); render(); });
     document.getElementById('printTag').onclick = () => { S.tagQueue = [i.id]; go('tags'); };
     document.getElementById('delItem').onclick = busy(async () => {
       if (!await askBox('Delete this item?', `${i.tag_no} · ${i.title} will disappear from the app. Its history is kept in Records, so Steve can bring it back if this was a mistake.`, 'Delete it', 'Keep it')) return;
@@ -930,8 +931,19 @@ function wireForm(i) {
   // Choosing the item type fills in the next free tag number for that type.
   // Deleted items still hold their numbers, so ask the database, not just the list on screen.
   const ftype = document.getElementById('ftype');
+  const ntCode = document.getElementById('ntCode');
+  const codeCheck = () => {
+    const c = ntCode.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3); if (ntCode.value !== c) ntCode.value = c;
+    const taken = S.categories.find(x => x.prefix === c);
+    if (!c) { ft.value = ''; document.getElementById('tagHint').innerHTML = 'Type 1 to 3 letters for the new type.'; return null; }
+    if (taken) { ft.value = ''; document.getElementById('tagHint').innerHTML = `<span class="neg">${esc(c)} is already used by ${esc(taken.name)}. Pick other letters.</span>`; return null; }
+    ft.value = c + 1; document.getElementById('tagHint').innerHTML = `New type: its tags will be ${esc(c)}1, ${esc(c)}2 and so on.`; return c;
+  };
+  if (ntCode) ntCode.oninput = codeCheck;
   if (ftype) ftype.onchange = busy(async () => {
-    const p = ftype.value; if (!p) return;
+    const p = ftype.value; document.getElementById('newTypeWrap').hidden = p !== '__add';
+    if (p === '__add') { document.getElementById('ntName').focus(); codeCheck(); return; }
+    if (!p) return;
     const rows = await must(sb.from('items').select('tag_no').eq('prefix', p));
     const n = Math.max(0, ...rows.map(r => r.tag_no.toUpperCase()).filter(t => t.startsWith(p)).map(t => parseInt(t.slice(p.length), 10)).filter(Number.isFinite));
     ft.value = p + (n + 1); hint();
@@ -940,7 +952,7 @@ function wireForm(i) {
   document.querySelectorAll('[data-pm]').forEach(b => b.onclick = () => { S.priceMode = b.dataset.pm; document.querySelectorAll('[data-pm]').forEach(x => x.setAttribute('aria-pressed', x === b)); document.getElementById('pctWrap').hidden = S.priceMode !== 'percent'; document.getElementById('fixWrap').hidden = S.priceMode !== 'fixed'; updateList(); });
   updateList();
   const rc = document.getElementById('rc');
-  if (rc) rc.onchange = () => { const f = rc.files[0]; if (!f) return; S.newReceipt = f; document.getElementById('rcLbl').firstChild.textContent = '🧾 Receipt added ✓ (tap to change)'; };
+  if (rc) rc.onchange = () => { const f = rc.files[0]; if (!f) return; S.newReceipt = f; document.getElementById('rcLbl').firstChild.textContent = '🧾 Purchase receipt added ✓ (tap to change)'; };
   const ph = document.getElementById('ph');
   if (ph) ph.onchange = () => { const f = ph.files[0]; if (!f) return; S.newPhoto = { file: f, url: URL.createObjectURL(f) }; const l = ph.closest('label'); l.querySelector('img')?.remove(); l.firstChild.nodeType === 3 && (l.firstChild.textContent = ''); l.insertAdjacentHTML('afterbegin', `<img src="${S.newPhoto.url}" alt="New photo">`); };
   document.getElementById('saveItem').onclick = busy(async () => {
@@ -948,6 +960,13 @@ function wireForm(i) {
     const tag = ft.value.trim().toUpperCase(), title = val('fn').trim();
     if (!tag || !title) return err.textContent = 'Tag number and short name are needed.';
     if (S.items.some(x => x.tag_no.toUpperCase() === tag && x.id !== i?.id)) return err.textContent = `${tag} already exists.`;
+    // A new type is saved first, so the tag's letters belong to a real type.
+    if (!i && val('ftype') === '__add') {
+      const name = val('ntName').trim(), code = val('ntCode'), had = S.categories.find(x => x.prefix === code);
+      if (!name || !/^[A-Z]{1,3}$/.test(code) || (had && had.name !== name)) return err.textContent = 'Give the new type a name and 1 to 3 letters that are not already used.';
+      if (!tag.startsWith(code)) return err.textContent = `The tag number should start with ${code}.`;
+      if (!had) S.categories.push(await must(sb.from('categories').insert({ prefix: code, name, confirmed: true }).select().single()));
+    }
     const c = computeList();
     const row = { tag_no: tag, prefix: prefixOf(tag), title, source: val('fsrc') || null, description: val('fd') || null, purchase_price: num(val('fp')), repair_cost: num(val('fr')), shipping_cost: num(val('fs')), purchase_date: val('fdate') || null, list_price: c.list, price_mode: S.priceMode, price_pct: S.priceMode === 'fixed' ? null : c.pct };
     if (i) { await must(sb.from('items').update(row).eq('id', i.id)); await refreshItem(i.id); toast('Saved.'); return go('item'); }
@@ -960,7 +979,7 @@ function wireForm(i) {
     const saved = await must(sb.from('items').insert(row).select().single());
     S.items.push(saved);
     if (S.newPhoto) { toast('Uploading photo…'); await addPhoto(saved.id, S.newPhoto.file); }
-    if (S.newReceipt) { toast('Uploading receipt…'); await addReceipt(saved.id, S.newReceipt); }
+    if (S.newReceipt) { toast('Uploading purchase receipt…'); await addReceipt(saved.id, S.newReceipt); }
     S.newPhoto = null; S.newReceipt = null; S.priceMode = 'default'; toast(`${tag} saved.`); snark('purchase'); go('item', { item: saved.id });
   });
 }
