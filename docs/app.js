@@ -197,7 +197,7 @@ function render() {
   $tabs.hidden = !S.session || S.view === 'reset';
   $tabs.innerHTML = TABS.map(([k, t, a]) => `<button data-go="${k}" ${a ? `aria-label="${a}" ` : ''}aria-current="${tabFor(S.view) === k}"><svg viewBox="0 0 24 24">${ICONS[k === 'find' ? 'home' : k]}</svg>${t}</button>`).join('');
   const showBack = S.hist.length > 0, showHome = !(S.view === 'find' && !S.q && !S.filter && !S.cat);
-  const bar = NO_BAR.includes(S.view) || (!showBack && !showHome) ? '' : `<div class="topbar">${showBack ? '<button class="navb" id="navBack">‹ Back</button>' : '<span></span>'}${showHome ? '<button class="navb" id="navHome">Home</button>' : ''}</div>`;
+  const bar = NO_BAR.includes(S.view) || (!showBack && !showHome) ? '' : `<div class="topbar">${showBack ? '<button class="navb" id="navBack">‹ Back</button>' : '<span></span>'}${S.view === 'settings' ? '<button class="navb" id="topSave">Saved</button>' : ''}${showHome ? '<button class="navb" id="navHome">Home</button>' : ''}</div>`;
   Promise.resolve(V[S.view]()).then(html => { if (html != null) { $main.innerHTML = bar + html; after[S.view]?.(); } }).catch(showError);
 }
 // Back and Home: a short trail of screens. Going to a screen already on the
@@ -205,6 +205,7 @@ function render() {
 S.hist = [];
 const NO_BAR = ['login', 'reset'];
 function go(v, opts = {}, { back = false } = {}) {
+  if (S.view === 'settings' && S.settingsDirty && v !== 'settings') saveSettings(false);
   const from = { view: S.view, item: S.item };
   Object.assign(S, opts);
   if (!back && !NO_BAR.includes(from.view) && !NO_BAR.includes(v) && !(from.view === v && from.item === S.item)) {
@@ -652,11 +653,14 @@ const after = {
     document.getElementById('taxPdf').onclick = busy(async () => { toast('Building the summary…'); await taxPdf(+val('taxYear')); });
   },
   settings() {
-    document.getElementById('saveSettings').onclick = busy(async () => {
-      S.settings = await must(sb.from('settings').update({ default_markup_pct: num(val('s-mk')), nb_fee_pct: num(val('s-nb')), monthly_rent: num(val('s-rent')), backup_frequency: val('s-fq'), backup_email: val('s-be').trim() || null, snark_enabled: document.getElementById('s-sn').checked, show_tips: document.getElementById('s-tips').checked }).eq('id', 1).select().single());
-      if (S.settings.show_tips) Object.keys(localStorage).filter(k => k.startsWith('tip-')).forEach(k => localStorage.removeItem(k));
-      toast('Settings saved.'); render();
-    });
+    S.settingsDirty = false;
+    const top = document.getElementById('topSave');
+    // Any change lights up the Save button in the top bar, which stays put while she scrolls.
+    const dirty = () => { S.settingsDirty = true; if (top) { top.textContent = 'Save'; top.classList.add('dirty'); } };
+    ['s-mk', 's-nb', 's-rent', 's-fq', 's-be', 's-sn', 's-tips'].forEach(id => { const el = document.getElementById(id); el.addEventListener('input', dirty); el.addEventListener('change', dirty); });
+    const doSave = busy(() => saveSettings(true));
+    document.getElementById('saveSettings').onclick = doSave;
+    if (top) top.onclick = doSave;
     document.querySelectorAll('[data-remove]').forEach(c => c.onclick = busy(async () => {
       const p0 = S.places.find(p => p.id === c.dataset.remove); if (!p0) return;
       const there0 = S.items.filter(i => ON_HAND.includes(i.status) && i.location === p0.name).length;
@@ -789,6 +793,19 @@ function fitTags(root) {
     const tall = () => [...inn.children].reduce((n, c) => n + c.scrollHeight, 0) * 1.15; // natural height incl. gaps
     while ((tall() > room || (b && b.scrollHeight > b.clientHeight + 1)) && f > 6) inn.style.fontSize = (f -= 0.5) + 'px'; });
 }
+
+// Settings save from the top-bar Save button or the one on the page. Leaving the
+// page, or closing the app, with unsaved changes saves them too, so nothing is lost.
+async function saveSettings(stay) {
+  if (!document.getElementById('s-mk')) return;
+  const row = { default_markup_pct: num(val('s-mk')), nb_fee_pct: num(val('s-nb')), monthly_rent: num(val('s-rent')), backup_frequency: val('s-fq'), backup_email: val('s-be').trim() || null, snark_enabled: document.getElementById('s-sn').checked, show_tips: document.getElementById('s-tips').checked };
+  S.settingsDirty = false;
+  try { S.settings = await must(sb.from('settings').update(row).eq('id', 1).select().single()); }
+  catch (e) { S.settingsDirty = stay; toast('Settings did not save. Check the connection and try again.'); throw e; }
+  if (S.settings.show_tips) Object.keys(localStorage).filter(k => k.startsWith('tip-')).forEach(k => localStorage.removeItem(k));
+  toast('Settings saved.'); if (stay) render();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S.view === 'settings' && S.settingsDirty) saveSettings(true).catch(() => {}); });
 
 // How-to tips: shown until she turns them off (synced through settings).
 // "Hide this tip" hides one tip on this device only.
