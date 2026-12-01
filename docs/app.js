@@ -459,9 +459,9 @@ const V = {
     <div class="field"><label for="recMonth">Month</label><select id="recMonth">${S.rec.months.map(m => `<option value="${m}" ${m === S.recMonth ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></div>
     <div class="chips" id="recKinds">${REC_KINDS.map(([k, t]) => `<button class="chip" data-reck="${k}" aria-pressed="${k === S.recKind}">${t}</button>`).join('')}</div>
     <div id="recList">${monthList()}</div>
-    <h2>For the CPA</h2><p class="rs">A report for one tax year (January to December): sales, purchases, expenses, Nick Brock checks and inventory, with a one-page summary. Save both files, then email them to the CPA yourself.</p>
+    <h2>For the CPA</h2><p class="rs">A report for one tax year (January to December): sales, purchases, expenses, Nick Brock checks and inventory, with a one-page summary. Save the files, then email them to the CPA yourself.</p>
     <div class="field"><label for="taxYear">Tax year</label><select id="taxYear">${taxYears().map(y => `<option ${y === defaultTaxYear() ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
-    <div class="btns"><button class="btn" id="taxXlsx">Download Excel report</button><button class="btn alt" id="taxPdf">Download summary (PDF)</button></div>
+    <div class="btns"><button class="btn" id="taxXlsx">Download Excel report</button><button class="btn alt" id="taxPdf">Download summary (PDF)</button><button class="btn alt" id="taxPics">Download receipts and check pictures (.zip)</button></div>
     <h2>Full backup</h2><p class="rs">Everything, all years, in one Excel file.</p>
     <button class="btn alt" id="dlExcel">Download Excel now</button>
     <div class="sum"><dl class="kv"><dt>Backup email</dt><dd>${S.settings.backup_frequency === 'off' ? 'Off' : esc({ weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly' }[S.settings.backup_frequency])}</dd><dt>Sent to</dt><dd>${esc(S.settings.backup_email || 'not set')}</dd><dt>Last sent</dt><dd>${S.settings.last_backup_at ? esc(fmtDate(S.settings.last_backup_at.slice(0, 10))) : 'not yet'}</dd></dl><div class="rs">The backup goes out on Monday mornings when it’s due, as an Excel file. Download Excel gives you one any time.</div></div>
@@ -713,6 +713,7 @@ const after = {
     document.getElementById('recKinds').onclick = e => { const b = e.target.closest('[data-reck]'); if (b) { S.recKind = b.dataset.reck; redo(); } };
     document.getElementById('taxXlsx').onclick = busy(async () => { toast('Building the report…'); await taxExcel(+val('taxYear')); });
     document.getElementById('taxPdf').onclick = busy(async () => { toast('Building the summary…'); await taxPdf(+val('taxYear')); });
+    document.getElementById('taxPics').onclick = busy(async () => { toast('Gathering the pictures…'); await taxPictures(+val('taxYear')); });
   },
   settings() {
     S.settingsDirty = false;
@@ -1270,6 +1271,49 @@ function loadJsPdf() {
 }
 // The PDF's built-in font has no true minus sign, so use a plain hyphen.
 const pdfMoney = v => (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// A plain .zip (pictures are already compressed, so files are stored as is).
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = b => { let c = ~0; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return ~c >>> 0; };
+function makeZip(files) {
+  const enc = new TextEncoder(), parts = [], dir = []; let off = 0;
+  const d = new Date(), dosT = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), dosD = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  for (const f of files) {
+    const name = enc.encode(f.name), data = f.data, crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, dosT, 2], [12, dosD, 2], [14, crc, 4], [18, data.length, 4], [22, data.length, 4], [26, name.length, 2], [28, 0, 2]].forEach(([o, v, n]) => n === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true));
+    const c = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, dosT, 2], [14, dosD, 2], [16, crc, 4], [20, data.length, 4], [24, data.length, 4], [28, name.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, off, 4]].forEach(([o, v, n]) => n === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true));
+    parts.push(h, name, data); dir.push(c, name); off += 30 + name.length + data.length;
+  }
+  const size = dir.reduce((a, x) => a + x.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [8, files.length, 2], [10, files.length, 2], [12, size, 4], [16, off, 4]].forEach(([o, v, n]) => n === 4 ? e.setUint32(o, v, true) : e.setUint16(o, v, true));
+  return new Blob([...parts, ...dir, e], { type: 'application/zip' });
+}
+// For the CPA: the year's purchase receipts and Nick Brock check stubs, named by date and tag.
+async function taxPictures(year) {
+  const inY = d => !!d && d.slice(0, 4) === String(year), clean = t => String(t || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const [items, photos, checks] = await Promise.all([fetchAll('items'), must(sb.from('photos').select('item_id,path,created_at').eq('kind', 'receipt')), fetchAll('nb_checks')]);
+  const byId = Object.fromEntries(items.map(i => [i.id, i])), want = [], used = new Set();
+  const nameOf = (folder, base, path) => { const ext = path.split('.').pop(); let n = `${folder}/${base}.${ext}`, k = 2; while (used.has(n)) n = `${folder}/${base} (${k++}).${ext}`; used.add(n); return n; };
+  for (const p of photos) {
+    const i = byId[p.item_id]; if (!i || i.status === 'deleted') continue;
+    if (!(inY(i.purchase_date) || (!i.purchase_date && inY(p.created_at)))) continue;
+    want.push({ path: p.path, name: nameOf('Purchase receipts', clean(`${i.purchase_date || 'no date'} ${i.tag_no} ${i.title}`), p.path) });
+  }
+  for (const c of checks) if (c.photo_path && inY(c.check_date)) want.push({ path: c.photo_path, name: nameOf('Nick Brock check stubs', clean(`${c.check_date} check ${c.check_no || ''} ${money(c.amount)}`), c.photo_path) });
+  if (!want.length) return toast(`No receipt or check pictures for ${year}.`);
+  const { data } = await sb.storage.from('photos').createSignedUrls(want.map(w => w.path), 600);
+  const url = Object.fromEntries((data || []).map(d => [d.path, d.signedUrl]));
+  const files = [], missed = [];
+  for (const w of want) {
+    const r = url[w.path] && await fetch(url[w.path]).catch(() => null);
+    if (r?.ok) files.push({ name: w.name, data: new Uint8Array(await r.arrayBuffer()) }); else missed.push(w.name);
+  }
+  if (missed.length) files.push({ name: 'MISSING.txt', data: new TextEncoder().encode('These pictures could not be downloaded:\n' + missed.join('\n')) });
+  const blob = makeZip(files), a = document.createElement('a'), u = URL.createObjectURL(blob);
+  a.href = u; a.download = `Booth ${year} receipts and check stubs.zip`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 10000);
+  toast(`${files.length - (missed.length ? 1 : 0)} pictures saved${missed.length ? `, ${missed.length} could not be downloaded` : ''}.`);
+}
 async function taxPdf(year) {
   const { jsPDF } = await loadJsPdf();
   const { t } = await taxData(year);
