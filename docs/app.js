@@ -34,6 +34,8 @@ const TABS = [['find', 'Home'], ['add', 'Add'], ['checks', 'Income', 'Income: Ni
 // ---------- state ----------
 const S = { view: 'find', q: '', filter: '', cat: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, receipts: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: [] };
 
+// Uncategorized is always offered; its row is made the first time it is used.
+const UNCAT = { prefix: 'U', name: 'Uncategorized' };
 const prefixOf = tag => {
   const t = String(tag || '').toUpperCase().trim();
   let best = null;
@@ -440,7 +442,7 @@ function itemForm(i) {
   return `${edit ? `` : ''}<h1>${edit ? 'Edit item' : 'Add item'}</h1>
   ${edit ? '' : `<label class="photo" for="ph">${S.newPhoto ? `<img src="${S.newPhoto.url}" alt="New photo">` : 'Tap to add a photo'}<input id="ph" type="file" accept="image/*"></label>`}
   ${edit ? '' : `<label class="btn alt" style="display:grid;place-items:center;margin:8px 0" for="rc" id="rcLbl">${S.newReceipt ? '🧾 Purchase receipt added ✓ (tap to change)' : '🧾 Add purchase receipt (optional)'}<input id="rc" type="file" accept="image/*,application/pdf" hidden></label>`}
-  ${edit ? '' : `<div class="field"><label for="ftype">Item type</label><select id="ftype"><option value="">Choose a type…</option>${S.categories.slice().sort((a, b) => a.name.localeCompare(b.name) || a.prefix.localeCompare(b.prefix)).map(c => `<option value="${esc(c.prefix)}">${esc(c.name)} (${esc(c.prefix)})</option>`).join('')}<option value="__add">+ Add a new type…</option></select></div>
+  ${edit ? '' : `<div class="field"><label for="ftype">Item type</label><select id="ftype"><option value="">Choose a type…</option>${S.categories.slice().sort((a, b) => a.name.localeCompare(b.name) || a.prefix.localeCompare(b.prefix)).map(c => `<option value="${esc(c.prefix)}">${esc(c.name)} (${esc(c.prefix)})</option>`).join('')}${S.categories.some(c => c.prefix === UNCAT.prefix) ? '' : `<option value="${UNCAT.prefix}">${UNCAT.name} (${UNCAT.prefix})</option>`}<option value="__add">+ Add a new type…</option></select></div>
   <div id="newTypeWrap" hidden><div class="two"><div class="field"><label for="ntName">New type name</label><input id="ntName" placeholder="Sterling silver"></div><div class="field"><label for="ntCode">Tag letters (1 to 3)</label><input id="ntCode" maxlength="3" autocapitalize="characters" autocomplete="off" placeholder="SS"></div></div></div>`}
   <div class="two"><div class="field"><label for="ft">Tag number</label><input id="ft" autocapitalize="characters" autocomplete="off" value="${esc(i?.tag_no)}" placeholder="${edit ? 'C172' : 'Choose a type first'}"></div><div class="field"><label for="fp">Purchase price $</label><input id="fp" inputmode="decimal" value="${i?.purchase_price ?? ''}"></div></div>
   <div class="rs" id="tagHint">&nbsp;</div>
@@ -932,14 +934,21 @@ function wireForm(i) {
   // Deleted items still hold their numbers, so ask the database, not just the list on screen.
   const ftype = document.getElementById('ftype');
   const ntCode = document.getElementById('ntCode');
-  const codeCheck = () => {
+  let lastTaken = '';
+  const codeCheck = (force) => {
     const c = ntCode.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3); if (ntCode.value !== c) ntCode.value = c;
-    const taken = S.categories.find(x => x.prefix === c);
+    const taken = S.categories.find(x => x.prefix === c) || (c === UNCAT.prefix ? UNCAT : null);
+    if (taken && (force === true || lastTaken !== c)) {
+      // Shake the letters box and say so at the bottom, once per new clash (and again on Save).
+      ntCode.classList.remove('shake'); void ntCode.offsetWidth; ntCode.classList.add('shake');
+      toast(`${c} is already taken by ${taken.name}. Pick other letters, or choose ${taken.name} from the Item type list.`);
+    }
+    lastTaken = taken ? c : '';
     if (!c) { ft.value = ''; document.getElementById('tagHint').innerHTML = 'Type 1 to 3 letters for the new type.'; return null; }
-    if (taken) { ft.value = ''; document.getElementById('tagHint').innerHTML = `<span class="neg">${esc(c)} is already used by ${esc(taken.name)}. Pick other letters.</span>`; return null; }
+    if (taken) { ft.value = ''; document.getElementById('tagHint').innerHTML = `<span class="neg">${esc(c)} is already taken by ${esc(taken.name)}. Pick other letters.</span>`; return null; }
     ft.value = c + 1; document.getElementById('tagHint').innerHTML = `New type: its tags will be ${esc(c)}1, ${esc(c)}2 and so on.`; return c;
   };
-  if (ntCode) ntCode.oninput = codeCheck;
+  if (ntCode) { ntCode.oninput = codeCheck; ntCode.onanimationend = () => ntCode.classList.remove('shake'); }
   if (ftype) ftype.onchange = busy(async () => {
     const p = ftype.value; document.getElementById('newTypeWrap').hidden = p !== '__add';
     if (p === '__add') { document.getElementById('ntName').focus(); codeCheck(); return; }
@@ -958,15 +967,23 @@ function wireForm(i) {
   document.getElementById('saveItem').onclick = busy(async () => {
     const err = document.getElementById('formErr'); err.textContent = '';
     const tag = ft.value.trim().toUpperCase(), title = val('fn').trim();
+    if (!i && val('ftype') === '__add') {
+      const code = val('ntCode'), had = S.categories.find(x => x.prefix === code) || (code === UNCAT.prefix ? UNCAT : null);
+      if (!code) return err.textContent = 'Type 1 to 3 letters for the new type.';
+      if (had && had.name !== val('ntName').trim()) { codeCheck(true); return err.textContent = `${code} is already taken by ${had.name}. Pick other letters.`; }
+    }
     if (!tag || !title) return err.textContent = 'Tag number and short name are needed.';
     if (S.items.some(x => x.tag_no.toUpperCase() === tag && x.id !== i?.id)) return err.textContent = `${tag} already exists.`;
     // A new type is saved first, so the tag's letters belong to a real type.
     if (!i && val('ftype') === '__add') {
       const name = val('ntName').trim(), code = val('ntCode'), had = S.categories.find(x => x.prefix === code);
-      if (!name || !/^[A-Z]{1,3}$/.test(code) || (had && had.name !== name)) return err.textContent = 'Give the new type a name and 1 to 3 letters that are not already used.';
+      if ((had && had.name !== name) || (!had && code === UNCAT.prefix)) { codeCheck(true); return err.textContent = `${code} is already taken. Pick other letters.`; }
+      if (!name || !/^[A-Z]{1,3}$/.test(code)) return err.textContent = 'Give the new type a name and 1 to 3 letters.';
       if (!tag.startsWith(code)) return err.textContent = `The tag number should start with ${code}.`;
       if (!had) S.categories.push(await must(sb.from('categories').insert({ prefix: code, name, confirmed: true }).select().single()));
     }
+    if (!i && val('ftype') === UNCAT.prefix && !S.categories.some(c => c.prefix === UNCAT.prefix))
+      S.categories.push(await must(sb.from('categories').insert({ ...UNCAT, confirmed: true }).select().single()));
     const c = computeList();
     const row = { tag_no: tag, prefix: prefixOf(tag), title, source: val('fsrc') || null, description: val('fd') || null, purchase_price: num(val('fp')), repair_cost: num(val('fr')), shipping_cost: num(val('fs')), purchase_date: val('fdate') || null, list_price: c.list, price_mode: S.priceMode, price_pct: S.priceMode === 'fixed' ? null : c.pct };
     if (i) { await must(sb.from('items').update(row).eq('id', i.id)); await refreshItem(i.id); toast('Saved.'); return go('item'); }
