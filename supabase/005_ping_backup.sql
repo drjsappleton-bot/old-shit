@@ -1,4 +1,4 @@
--- Keep-alive: a weekly GitHub job calls this so the free project isn't
+-- Keep-alive: a GitHub job (every 6 hours) calls this so the free project isn't
 -- paused for inactivity. It returns the time and reads no data.
 create or replace function public.ping() returns timestamptz
 language sql stable security definer set search_path = public as $$ select now() $$;
