@@ -12,7 +12,7 @@
 <title>Old Shit</title>
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#111317);--card:light-dark(#f3f4f6,#1c1f26);--ink:light-dark(#111,#f2f2f2);--sub:light-dark(#5b6170,#a2a8b6);--line:light-dark(#e3e5ea,#2a2e37);--acc:light-dark(#1d4fa3,#7fa6ff);--red:light-dark(#c0261c,#ff7a6e);--ok:light-dark(#1d7a3a,#6fd38f);--tag:light-dark(#f7efd9,#3a3424)}
-:root{--c-home:#1d4fa3;--i-home:light-dark(#1d4fa3,#7fa6ff);--c-find:#6b3fa0;--i-find:light-dark(#6b3fa0,#c3a1f5);--c-search:#0b6b7d;--i-search:light-dark(#0b6b7d,#5fd0e4);--c-add:#b04a00;--i-add:light-dark(#b04a00,#ffa45c);--c-sell:#a3196b;--i-sell:light-dark(#a3196b,#ff8ccb);--c-checks:#17703a;--i-checks:light-dark(#17703a,#6fd38f);--c-expenses:#b8231a;--i-expenses:light-dark(#b8231a,#ff7a6e);--c-tags:#75501b;--i-tags:light-dark(#75501b,#dcb478);--c-records:#3f5166;--i-records:light-dark(#3f5166,#a9bdd3);--c-settings:#4a4a4a;--i-settings:light-dark(#4a4a4a,#c4c4c4)}
+:root{--c-home:#1d4fa3;--c-find:#6b3fa0;--c-search:#0b6b7d;--c-add:#b04a00;--c-sell:#a3196b;--c-checks:#17703a;--c-expenses:#b8231a;--c-tags:#75501b;--c-records:#3f5166;--c-settings:#4a4a4a}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--ink);font:18px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;-webkit-text-size-adjust:100%}
@@ -30,9 +30,9 @@ main{flex:1;overflow-y:auto;padding:12px max(16px,env(safe-area-inset-right)) 24
 .michint{font-size:17px;font-weight:600;color:var(--acc);margin:8px 0}.michint[hidden]{display:none}
 .away{margin-top:44px;padding-top:20px;border-top:1px solid var(--line)}
 nav.tabs{display:flex;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-width:none;border-top:1px solid var(--line);padding:4px 4px calc(env(safe-area-inset-bottom) + 4px);background:var(--bg)}
-nav.tabs::-webkit-scrollbar{display:none}nav.tabs button{flex:1 0 auto;min-width:64px;scroll-snap-align:start;white-space:nowrap;padding-left:9px!important;padding-right:9px!important;background:none;border:0;color:var(--sub);font-weight:600;font-size:19.5px;font-family:inherit;padding:6px 0;min-height:64px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px}
-nav.tabs button[aria-current=true]{color:var(--ink)}
-nav.tabs .ti{color:var(--ci);border-radius:12px;padding:3px 14px;display:grid}nav.tabs button[aria-current=true] .ti{background:var(--c);color:#fff}
+nav.tabs::-webkit-scrollbar{display:none}nav.tabs button{flex:1 0 auto;min-width:64px;scroll-snap-align:start;white-space:nowrap;padding-left:9px!important;padding-right:9px!important;background:none;border:0;color:var(--ink);font-weight:600;font-size:19.5px;font-family:inherit;padding:6px 0;min-height:64px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px}
+/* Same solid colors as the Home buttons. The current screen's whole tab is filled in. */
+nav.tabs .ti{background:var(--c);color:#fff;border-radius:12px;padding:3px 14px;display:grid}nav.tabs button[aria-current=true]{background:var(--c);color:#fff;border-radius:14px}
 nav.tabs svg{width:30px;height:30px}
 h1{font-size:32px;line-height:1.1;margin:8px 0 12px;letter-spacing:-.02em}
 h2{font-size:19px;margin:20px 0 8px}

@@ -290,7 +290,7 @@ function drawBanner() {
 function render() {
   $tabs.hidden = !S.session || S.view === 'reset';
   const at = $tabs.scrollLeft, cur = tabFor(S.view);
-  $tabs.innerHTML = TABS.map(([k, t, ic]) => `<button data-go="${k}" style="--c:var(--c-${k});--ci:var(--i-${k})" aria-current="${cur === k}"><span class="ti"><svg viewBox="0 0 24 24">${ICONS[ic]}</svg></span>${t}</button>`).join('');
+  $tabs.innerHTML = TABS.map(([k, t, ic]) => `<button data-go="${k}" style="--c:var(--c-${k})" aria-current="${cur === k}"><span class="ti"><svg viewBox="0 0 24 24">${ICONS[ic]}</svg></span>${t}</button>`).join('');
   $tabs.scrollLeft = at;
   // Keep the current tab in sight when the bar is wider than the phone.
   const on = $tabs.querySelector('[aria-current=true]');
