@@ -25,14 +25,34 @@ const ICONS = {
   add: '<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
   checks: '<rect x="3" y="6" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 12h6" stroke="currentColor" stroke-width="2"/>',
   expenses: '<path d="M6 3h9l3 3v15H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 11h6M9 15h6" stroke="currentColor" stroke-width="2"/>',
+  box: '<path d="M4 8l8-4 8 4v9l-8 4-8-4zM4 8l8 4 8-4M12 12v9" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+  sold: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+  tag: '<path d="M3.5 12.5V4.5a1 1 0 0 1 1-1h8L21 12l-8.5 8.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   records: '<path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   settings: '<circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
 };
-// Short labels keep the bar from crowding: $+ is money in (Nick Brock checks), $− is money out (expenses).
-const TABS = [['find', 'Home'], ['add', 'Add'], ['checks', 'Income', 'Income: Nick Brock checks'], ['expenses', 'Expenses'], ['records', 'Records'], ['settings', 'Settings']];
+// One color per part of the app, used on its Home button, its bottom bar icon and the banner at the top
+// of its screens. Money in is green, money out is red. The names match the --c-… colors in index.html.
+const TABS = [['home', 'Home', 'home'], ['find', 'Inventory', 'box'], ['add', 'Add', 'add'], ['checks', 'Payments', 'checks'], ['expenses', 'Expenses', 'expenses'], ['records', 'Records', 'records'], ['settings', 'Settings', 'settings']];
+const HOME_TILES = [
+  ['add', 'Add item', 'add'], ['search', 'Find item', 'find'],
+  ['sell', 'Something sold', 'sold'], ['find', 'Inventory', 'box'],
+  ['checks', 'Payments', 'checks', 'Money in'], ['expenses', 'Expenses', 'expenses', 'Money out'],
+  ['tags', 'Price tags', 'tag'], ['records', 'Records', 'records']
+];
+// Banner title and color for each screen.
+const SCREENS = {
+  home: ['Home', 'home'], find: ['Inventory', 'find'], search: ['Find item', 'search'], sell: ['Something sold', 'sell'], sold: ['Mark sold', 'sell'],
+  item: ['Item', 'find'], edit: ['Edit item', 'find'], move: ['Move item', 'find'], send: ['Send for repair', 'find'], back: ['Mark repaired', 'find'],
+  add: ['Add item', 'add'], checks: ['Payments', 'checks'], expenses: ['Expenses', 'expenses'], tags: ['Price tags', 'tags'], canva: ['Canva test', 'tags'],
+  records: ['Records', 'records'], settings: ['Settings', 'settings'], import: ['Import workbook', 'settings']
+};
+// Screens with the search box. Opening one from a button starts with a clean search.
+const LISTS = ['find', 'search', 'sell'];
 
 // ---------- state ----------
-const S = { view: 'find', q: '', filter: '', cat: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, receipts: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: [] };
+const S = { view: 'home', q: '', filter: '', cat: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, receipts: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: [] };
 
 // Uncategorized is always offered; its row is made the first time it is used.
 const UNCAT = { prefix: 'U', name: 'Uncategorized' };
@@ -55,6 +75,8 @@ const onHand = i => {
   const y = Math.floor(m / 12); m %= 12;
   return y ? `${y} yr${m ? ` ${m} mo` : ''}` : `${m} mo`;
 };
+// A blank purchase price is stored as 0. It only counts as a real $0 when she typed the 0 herself (cost_is_zero, SQL 011).
+const costKnown = i => num(i.purchase_price) > 0 || i.cost_is_zero === true;
 const breakEven = i => Math.ceil(num(i.all_in_cost) / (1 - num(S.settings?.nb_fee_pct ?? 5) / 100));
 
 // ---------- feedback ----------
@@ -253,20 +275,35 @@ const fullDesc = i => { const t = (i.title || '').trim(), d = (i.description || 
 const repairAt = i => S.repairer?.[i.id] || (i.location && !S.places.some(p => p.kind === 'place' && p.name === i.location) ? i.location : '');
 const flags = i => [i.needs_tag && flag('f-tag', 'Needs tag', flagAge.tag(i), 30), i.out_for_repair && flag('f-rep', (repairMismatch(i) ? '⚠️ ' : '') + 'Out for repair' + (repairAt(i) ? ' at ' + esc(repairAt(i)) : ''), flagAge.rep(i), repairLimit(i)), i.status === 'sold_awaiting_payment' && flag('f-pay', 'Waiting on payment', flagAge.pay(i), 30)].filter(Boolean).join('');
 const thumb = i => { const p = (S.photos[i.id] || [])[0]; const pre = i.prefix || '?'; return `<div class="th" style="background:${CAT_COLORS[pre] || '#555'}">${p && smallUrl(p) ? `<img src="${esc(smallUrl(p))}" alt="">` : esc(pre)}</div>`; };
-const tabFor = v => ({ reset: 'settings', canva: 'find', tags: 'find', item: 'find', edit: 'find', sold: 'find', move: 'find', send: 'find', back: 'find', import: 'settings' }[v] || v);
+const tabFor = v => ({ reset: 'settings', import: 'settings', item: 'find', edit: 'find', move: 'find', send: 'find', back: 'find' }[v] || v);
+const $banner = document.getElementById('banner');
 
+function drawBanner() {
+  const [title, color] = SCREENS[S.view] || [];
+  $banner.hidden = !title;
+  if (!title) return;
+  $banner.style.setProperty('--c', `var(--c-${color})`);
+  document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue(`--c-${color}`).trim();
+  const name = S.view === 'item' ? 'Item ' + (itemById(S.item)?.tag_no || '') : title;
+  $banner.innerHTML = `${S.view === 'home' ? '' : '<button class="navb" id="navBack">‹ Back</button>'}<h1>${esc(name)}</h1>${S.view === 'settings' ? '<button class="navb" id="topSave">Saved</button>' : S.view === 'home' ? '' : `<button class="navb" id="navHome" aria-label="Home"><svg viewBox="0 0 24 24">${ICONS.home}</svg></button>`}`;
+}
 function render() {
   $tabs.hidden = !S.session || S.view === 'reset';
-  $tabs.innerHTML = TABS.map(([k, t, a]) => `<button data-go="${k}" ${a ? `aria-label="${a}" ` : ''}aria-current="${tabFor(S.view) === k}"><svg viewBox="0 0 24 24">${ICONS[k === 'find' ? 'home' : k]}</svg>${t}</button>`).join('');
-  const showBack = S.hist.length > 0, showHome = !(S.view === 'find' && !S.q && !S.filter && !S.cat);
-  const bar = NO_BAR.includes(S.view) || (!showBack && !showHome) ? '' : `<div class="topbar">${showBack ? '<button class="navb" id="navBack">‹ Back</button>' : '<span></span>'}${S.view === 'settings' ? '<button class="navb" id="topSave">Saved</button>' : ''}${showHome ? '<button class="navb" id="navHome">Home</button>' : ''}</div>`;
-  Promise.resolve(V[S.view]()).then(html => { if (html != null) { $main.innerHTML = bar + html; after[S.view]?.(); } }).catch(showError);
+  const at = $tabs.scrollLeft, cur = tabFor(S.view);
+  $tabs.innerHTML = TABS.map(([k, t, ic]) => `<button data-go="${k}" style="--c:var(--c-${k});--ci:var(--i-${k})" aria-current="${cur === k}"><span class="ti"><svg viewBox="0 0 24 24">${ICONS[ic]}</svg></span>${t}</button>`).join('');
+  $tabs.scrollLeft = at;
+  // Keep the current tab in sight when the bar is wider than the phone.
+  const on = $tabs.querySelector('[aria-current=true]');
+  if (on && (on.offsetLeft < at || on.offsetLeft + on.offsetWidth > at + $tabs.clientWidth)) $tabs.scrollLeft = on.offsetLeft - 40;
+  const view = S.view;
+  Promise.resolve(V[view]()).then(html => { if (html != null && S.view === view) { drawBanner(); $main.innerHTML = html; after[view]?.(); } }).catch(showError);
 }
 // Back and Home: a short trail of screens. Going to a screen already on the
 // trail (as after saving a form) cuts the trail back to it.
 S.hist = [];
 const NO_BAR = ['login', 'reset'];
 function go(v, opts = {}, { back = false } = {}) {
+  stopMic();
   if (S.view === 'settings' && S.settingsDirty && v !== 'settings') saveSettings(false);
   const from = { view: S.view, item: S.item };
   Object.assign(S, opts);
@@ -277,7 +314,7 @@ function go(v, opts = {}, { back = false } = {}) {
   S.view = v; $main.scrollTop = 0; window.scrollTo(0, 0); render();
 }
 function goBack() { const h = S.hist.pop(); if (!h) return goHome(); go(h.view, { item: h.item }, { back: true }); }
-function goHome() { document.activeElement?.blur?.(); S.hist = []; S.q = ''; S.filter = ''; S.cat = ''; go('find', {}, { back: true }); }
+function goHome() { document.activeElement?.blur?.(); S.hist = []; S.q = ''; S.filter = ''; S.cat = ''; go('home', {}, { back: true }); }
 function showError(e) { console.error(e); toast('Something went wrong: ' + (e.message || e)); }
 
 const V = {
@@ -294,39 +331,12 @@ const V = {
     <div class="field"><label for="np2">Type it again</label><input id="np2" type="password" autocomplete="new-password" minlength="8" required></div>
     <div class="err" id="resetErr"></div><button class="btn">Save new password</button></form>`;
   },
-  find() {
-    const q = S.q.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
-    let list = S.items.filter(i => S.showSold || ON_HAND.includes(i.status));
-    // Search the tag, words and category name ("pain" finds the Paintings).
-    // Groups whose category name matches come first.
-    const catHit = i => words.length && words.every(w => catName(i.prefix).toLowerCase().includes(w));
-    if (words.length) list = list.filter(i => { const h = `${i.tag_no} ${i.title} ${i.description || ''} ${i.source || ''} ${catName(i.prefix)}`.toLowerCase(); return words.every(w => h.includes(w)); });
-    const f = { tag: i => i.needs_tag, rep: i => i.out_for_repair, pay: i => i.status === 'sold_awaiting_payment' };
-    const base = S.cat ? list.filter(i => i.prefix === S.cat) : list;
-    const counts = Object.fromEntries(Object.entries(f).map(([k, fn]) => [k, base.filter(fn).length])); // counts follow the search and category
-    if (S.filter) list = list.filter(f[S.filter]);
-    if (S.cat) list = list.filter(i => i.prefix === S.cat);
-    // Best matches first: the word in the item's name, then its description, then only its category.
-    const rank = i => { if (!words.length) return 0; const t = ` ${String(i.tag_no)} ${i.title}`.toLowerCase(), d = ` ${i.description || ''} ${i.source || ''}`.toLowerCase();
-      let r = 0; for (const w of words) r += t.includes(' ' + w) ? 8 : t.includes(w) ? 6 : d.includes(' ' + w) ? 4 : d.includes(w) ? 3 : 1; return r; };
-    list.sort((a, b) => (rank(b) - rank(a)) || (catHit(b) - catHit(a)) || a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
-    const shown = list.slice(0, 300);
-    signedSmall(shown.map(i => (S.photos[i.id] || [])[0]).filter(Boolean)).then(() => { for (const im of shown) { const p = (S.photos[im.id] || [])[0]; const el = document.querySelector(`[data-i="${im.id}"] .th`); if (p && smallUrl(p) && el && !el.querySelector('img')) el.innerHTML = `<img src="${esc(smallUrl(p))}" alt="" loading="lazy">`; } });
-    let out = `<h1>Home</h1><div class="search"><svg width="18" height="18" viewBox="0 0 24 24">${ICONS.find}</svg><input id="q" type="search" placeholder="Tag or words, e.g. chinese bowl" value="${esc(S.q)}" aria-label="Search items" autocomplete="off"></div>
-    <div class="field" style="margin:10px 0 0"><label for="catSel">Show</label><select id="catSel"><option value="">All categories</option>${S.categories.slice().sort((a, b) => a.name.localeCompare(b.name) || a.prefix.localeCompare(b.prefix)).map(c => { const n = S.items.filter(i => i.prefix === c.prefix && (S.showSold || ON_HAND.includes(i.status))).length; return n || S.cat === c.prefix ? `<option value="${esc(c.prefix)}" ${S.cat === c.prefix ? 'selected' : ''}>${esc(c.name)} (${esc(c.prefix)}) · ${n}</option>` : ''; }).join('')}</select></div>
-    <div class="chips"><button class="chip" data-f="tag" aria-pressed="${S.filter === 'tag'}">Needs tag<b>${counts.tag}</b></button><button class="chip" data-f="rep" aria-pressed="${S.filter === 'rep'}">Out for repair<b>${counts.rep}</b></button><button class="chip" data-f="pay" aria-pressed="${S.filter === 'pay'}">Waiting on payment<b>${counts.pay}</b></button><button class="chip" id="showSold" aria-pressed="${S.showSold}">Include sold</button></div>`;
-    let last = null;
-    for (const i of shown) {
-      const c = i.prefix ? `${i.prefix} ${catName(i.prefix)}` : 'Other';
-      if (c !== last) { out += `<div class="cat">${esc(c)}</div>`; last = c; }
-      out += `<button class="row" data-i="${i.id}">${thumb(i)}<div class="rtag">${esc(i.tag_no)}</div><div class="rd">${esc(fullDesc(i))}</div><div class="rf">${flags(i) ? `<div class="rs">${flags(i)}</div>` : ''}${!i.out_for_repair || i.location !== repairAt(i) ? `<div class="rs one">${esc(i.location)}</div>` : ''}</div><div class="rp"><b>${i.list_price != null ? money(i.list_price) : '—'}</b>${onHand(i) === 'undefined' ? `<span class="age undef" data-setdate="${i.id}">on hand undefined</span>` : onHand(i) ? `<span class="age">on hand ${onHand(i)}</span>` : ''}cost ${money(i.all_in_cost)}</div></button>`;
-    }
-    if (!S.items.length) out += `<p class="empty">No items yet. Add one, or import her workbook from Settings.</p>`;
-    else if (!list.length) out += `<p class="empty">Nothing matches. Try fewer words.</p>`;
-    else if (list.length > shown.length) out += `<p class="rs">Showing the first ${shown.length} of ${list.length}. Type more to narrow it.</p>`;
-    out += `<button class="btn alt" data-go="canva" style="margin-top:18px">Canva test</button>`;
-    return out;
+  home() {
+    return `<div class="tiles">${HOME_TILES.map(([k, t, ic, sub]) => `<button class="tile" data-go="${k}" style="--c:var(--c-${k})"><svg viewBox="0 0 24 24">${ICONS[ic]}</svg><span>${t}</span>${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div>`;
   },
+  find() { return listPage(); },
+  search() { return listPage(); },
+  sell() { return `<p class="lead">Which item sold? Search for it, then tap it.</p>` + listPage(); },
   async item() {
     const i = itemById(S.item); if (!i) return go('find');
     const paths = S.photos[i.id] || [], rcpts = S.receipts[i.id] || []; await signed([...paths, ...rcpts]);
@@ -337,37 +347,38 @@ const V = {
     const open = repairs.find(r => !r.returned_date);
     S.openRepair = open || null;
     return `
-    <div class="hero">${paths.length ? paths.map(p => `<a href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener"><img src="${esc(S.urls[p] || '')}" alt="Photo of ${esc(i.title)}"></a>`).join('') : `<div class="ph" style="background:${CAT_COLORS[i.prefix] || '#555'}">${esc(i.tag_no)}</div>`}</div>${paths.length ? `<div class="rs" style="margin-top:6px">Tap a photo to see it full size and zoom.${(() => { const t = paths.map(p => S.photoInfo?.[p]?.taken_at).filter(Boolean); return t.length ? ` Original${t.length > 1 ? 's' : ''} taken ${t.map(x => new Date(x).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })).join('; ')}. Find ${t.length > 1 ? 'them' : 'it'} in Photos by that date.` : ''; })()}</div>` : ''}
+    <h1 class="iname">${esc(i.title)}</h1>
+    <div class="pricetag"><div><div class="lbl">Price</div><div class="big">${i.list_price != null ? money(i.list_price) : '—'}</div>${i.list_price != null && costKnown(i) && num(i.all_in_cost) > 0 ? `<div class="lbl">${Math.round((num(i.list_price) / num(i.all_in_cost) - 1) * 1000) / 10}% over all-in</div>` : ''}</div><div>${costKnown(i) ? `<div class="lbl">All-in cost</div><div class="big">${money(i.all_in_cost)}</div>` : `<div class="lbl">Cost</div><div class="big none">Cost not entered</div>${num(i.all_in_cost) > 0 ? `<div class="lbl">Repair and shipping so far: ${money(i.all_in_cost)}</div>` : ''}`}</div>${costKnown(i) ? `<div style="grid-column:1/-1" class="lbl">Breaks even after the ${num(S.settings.nb_fee_pct)}% Nick Brock fee at ${money(breakEven(i))}</div>` : ''}</div>
+    ${flags(i) ? `<div style="margin:0 0 10px">${flags(i)}</div>` : ''}
+    ${paths.length ? `<div class="hero">${paths.map(p => `<a href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener"><img src="${esc(S.urls[p] || '')}" alt="Photo of ${esc(i.title)}"></a>`).join('')}</div><div class="rs" style="margin-top:6px">Tap a photo to see it full size and zoom.${(() => { const t = paths.map(p => S.photoInfo?.[p]?.taken_at).filter(Boolean); return t.length ? ` Original${t.length > 1 ? 's' : ''} taken ${t.map(x => new Date(x).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })).join('; ')}. Find ${t.length > 1 ? 'them' : 'it'} in Photos by that date.` : ''; })()}</div>` : ''}
     <label class="btn alt" style="display:grid;place-items:center;margin-top:8px" for="morePh">+ Add photo<input id="morePh" type="file" accept="image/*" hidden></label>
-    <h1 style="margin-top:14px">${esc(i.tag_no)} · ${esc(i.title)}</h1>
-    ${i.description ? `<div class="rs">${esc(i.description)}</div>` : ''}<div style="margin-top:8px">${flags(i)}</div>
-    <div class="pricetag"><div><div class="lbl">Sticker</div><div class="big">${i.list_price != null ? money(i.list_price) : '—'}</div>${i.list_price != null && num(i.all_in_cost) > 0 ? `<div class="lbl">${Math.round((num(i.list_price) / num(i.all_in_cost) - 1) * 1000) / 10}% over all-in</div>` : ''}</div><div><div class="lbl">All-in cost</div><div class="big">${money(i.all_in_cost)}</div></div><div style="grid-column:1/-1" class="lbl">Breaks even after the ${num(S.settings.nb_fee_pct)}% Nick Brock fee at ${money(breakEven(i))}</div></div>
-    <dl class="kv"><dt>Purchase price</dt><dd>${money(i.purchase_price)}</dd><dt>Repair</dt><dd>${money(i.repair_cost)}</dd><dt>Shipping</dt><dd>${money(i.shipping_cost)}</dd><dt>Bought</dt><dd>${esc(fmtDate(i.purchase_date)) || '—'}</dd>${onHand(i) === 'undefined' ? `<dt>On hand</dt><dd><button class="linkb" data-setdate="${i.id}">undefined · set the purchase date</button></dd>` : onHand(i) ? `<dt>On hand</dt><dd>${onHand(i)}</dd>` : ''}<dt>Source</dt><dd>${esc(i.source || '—')}</dd><dt>Where</dt><dd>${esc(i.location)}</dd><dt>Status</dt><dd>${esc(STATUS[i.status])}</dd></dl>
+    ${i.description ? `<p style="margin:12px 0">${esc(i.description)}</p>` : ''}
+    <dl class="kv"><dt>Purchase price</dt><dd>${costKnown(i) ? money(i.purchase_price) : 'Not entered'}</dd><dt>Repair</dt><dd>${money(i.repair_cost)}</dd><dt>Shipping</dt><dd>${money(i.shipping_cost)}</dd><dt>Bought</dt><dd>${esc(fmtDate(i.purchase_date)) || '—'}</dd>${onHand(i) === 'undefined' ? `<dt>On hand</dt><dd><button class="linkb" data-setdate="${i.id}">undefined · set the purchase date</button></dd>` : onHand(i) ? `<dt>On hand</dt><dd>${onHand(i)}</dd>` : ''}<dt>Source</dt><dd>${esc(i.source || '—')}</dd><dt>Where</dt><dd>${esc(i.location)}</dd><dt>Status</dt><dd>${esc(STATUS[i.status])}</dd></dl>
     <div class="btns"><button class="btn alt" id="printTag">Price tag</button>${i.needs_tag ? `<button class="btn alt" id="tagDone">Tag is made</button>` : '<span></span>'}</div>
     ${open ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair with ${esc(open.repairer)}</b><dl class="kv"><dt>Sent</dt><dd>${esc(fmtDate(open.sent_date))}</dd><dt>Estimate</dt><dd>${open.estimate != null ? money(open.estimate) : 'Not known'}</dd>${open.work ? `<dt>Work</dt><dd>${esc(open.work)}</dd>` : ''}</dl><button class="btn" data-go="back">Mark repaired</button></div>`
       : ON_HAND.includes(i.status) ? `<div class="btns"><button class="btn alt" data-go="move">Move</button><button class="btn alt" data-go="send">Send for repair</button></div>` : ''}
     <div class="btns"><button class="btn alt" data-go="edit">Edit</button>${['in_stock', 'on_hold'].includes(i.status) ? `<button class="btn" data-go="sold">Mark sold</button>` : '<span></span>'}</div>
-    <button class="btn alt danger" id="delItem">🗑 Delete item</button>
     <h2>Purchase receipt</h2>${rcpts.length ? `<div class="rcpts">${rcpts.map((p, k) => p.endsWith('.pdf') ? `<a class="btn alt" href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener">📄 Purchase receipt ${rcpts.length > 1 ? k + 1 : ''} (PDF)</a>` : `<a href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener"><img src="${esc(S.urls[p] || '')}" alt="Purchase receipt ${k + 1} for ${esc(i.tag_no)}"></a>`).join('')}</div><p class="rs">Tap a receipt to see it full size.</p>` : '<p class="rs">No receipt yet.</p>'}
     <label class="btn alt" style="display:grid;place-items:center;margin-top:8px" for="addRcpt">🧾 ${rcpts.length ? 'Add another purchase receipt' : 'Add purchase receipt'}<input id="addRcpt" type="file" accept="image/*,application/pdf" hidden></label>
     ${realNotes(i) ? `<h2>Notes</h2><div class="rs" style="white-space:pre-wrap">${esc(realNotes(i))}</div>` : ''}
-    <h2>History</h2>${log.map(historyLine).join('') || '<div class="rs">No changes yet.</div>'}`;
+    <h2>History</h2>${log.map(historyLine).join('') || '<div class="rs">No changes yet.</div>'}
+    <div class="away"><button class="btn alt danger" id="delItem">🗑 Delete item</button></div>`;
   },
   add() { return itemForm(null); },
   edit() { return itemForm(itemById(S.item)); },
   sold() {
     const i = itemById(S.item);
-    return `<h1>Mark sold</h1><div class="rs">${esc(i.tag_no)} · ${esc(i.title)}</div>
+    return `<div class="rs">${esc(i.tag_no)} · ${esc(i.title)}</div>
     <div class="two"><div class="field"><label for="sp">Sold for $</label><input id="sp" inputmode="decimal" value="${i.list_price ?? ''}"></div><div class="field"><label for="sd">Date</label><input id="sd" type="date" value="${today()}"></div></div>
     <div class="two"><div class="field"><label for="cc">CC charge $ (if known)</label><input id="cc" inputmode="decimal" placeholder="0"></div><div class="field"><label for="ex">Extra comm $</label><input id="ex" inputmode="decimal" placeholder="0"></div></div>
     <div class="field"><label for="buyer">Buyer (optional)</label><input id="buyer"></div>
     <div class="sum" id="soldSum"></div>
-    <div class="rs" style="margin:-4px 0 10px">The card fee is usually filled in later, on the Checks screen, when the Nick Brock check arrives.</div>
+    <div class="rs" style="margin:-4px 0 10px">The card fee is usually filled in later, on the Payments screen, when the Nick Brock check arrives.</div>
     <button class="btn" id="saveSale">Save sale</button>`;
   },
   move() {
     const i = itemById(S.item), pl = S.places.filter(p => p.kind === 'place' && p.active && p.name !== STEVES);
-    return `<h1>Move item</h1><div class="rs">${esc(i.tag_no)} · now at ${esc(i.location)}</div>
+    return `<div class="rs">${esc(i.tag_no)} · now at ${esc(i.location)}</div>
     <div class="field"><label for="mvd">Date moved</label><input id="mvd" type="date" value="${today()}"></div>
     <div style="display:grid;gap:10px">${pl.map(p => `<button class="btn ${p.name === i.location ? '' : 'alt'}" data-mv="${esc(p.name)}">${esc(p.name)}</button>`).join('')}
     <div class="two"><input id="newPlace" class="field" style="margin:0;min-height:48px;border:1px solid var(--line);border-radius:12px;padding:0 12px;font:16px inherit;background:var(--bg);color:var(--ink)" placeholder="New place"><button class="btn alt" id="addPlace">+ Add a place</button></div>
@@ -376,7 +387,7 @@ const V = {
   },
   send() {
     const i = itemById(S.item), reps = S.places.filter(p => p.kind === 'repairer' && p.active);
-    return `<h1>Send for repair</h1><div class="rs">${esc(i.tag_no)} · ${esc(i.title)}</div>
+    return `<div class="rs">${esc(i.tag_no)} · ${esc(i.title)}</div>
     <div class="field"><label for="rr">Repairer</label><select id="rr">${reps.map(r => `<option>${esc(r.name)}</option>`).join('')}<option value="__add">+ Add a repairer…</option></select></div>
     <div class="field" id="newRepWrap" hidden><label for="newRep">New repairer</label><input id="newRep" placeholder="Name"></div>
     <div class="two"><div class="field"><label for="rd">Date sent</label><input id="rd" type="date" value="${today()}"></div><div class="field"><label for="re">Estimate $ (if known)</label><input id="re" inputmode="decimal" placeholder="Optional"></div></div>
@@ -387,7 +398,7 @@ const V = {
   back() {
     const i = itemById(S.item), r = S.openRepair; if (!r) return go('item');
     const pl = S.places.filter(p => p.kind === 'place' && p.active && p.name !== STEVES);
-    return `<h1>Mark repaired</h1><div class="rs">${esc(i.tag_no)} · back from ${esc(r.repairer)}</div>
+    return `<div class="rs">${esc(i.tag_no)} · back from ${esc(r.repairer)}</div>
     <div class="two"><div class="field"><label for="bc">Final repair cost $</label><input id="bc" inputmode="decimal" value="${r.estimate ?? ''}"></div><div class="field"><label for="bd">Date back</label><input id="bd" type="date" value="${today()}"></div></div>
     <div class="field"><label for="bw">Where it goes now</label><select id="bw">${pl.map(p => `<option>${esc(p.name)}</option>`).join('')}</select></div>
     <div class="sum"><dl class="kv"><dt>Repair so far</dt><dd>${money(i.repair_cost)}</dd><dt>This repair</dt><dd id="bthis">${money(num(r.estimate))}</dd><dt class="total">All-in cost after</dt><dd class="total" id="ball">${money(num(i.all_in_cost) + num(r.estimate))}</dd></dl></div>
@@ -395,32 +406,33 @@ const V = {
   },
   canva() {
     const size = TAG_SIZES[localStorage.getItem('tagSize') || '4x3'], pick = canvaItems();
-    return `<h1>Canva test</h1>
+    return `
     <p class="rs">Makes the same tags for Canva: same wording (private notes left off), price and code, at the size you pick.</p>
     <div class="field"><label for="csz">Tag size</label><select id="csz">${Object.entries(TAG_SIZES).map(([k, v]) => `<option value="${k}" ${size === v ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
     <div class="field"><label for="cwhich">Which items</label><select id="cwhich"><option value="tag" ${S.canvaWhich !== 'all' ? 'selected' : ''}>Items that need a tag (${canvaItems('tag').length})</option><option value="all" ${S.canvaWhich === 'all' ? 'selected' : ''}>Everything on hand (${canvaItems('all').length})</option></select></div>
     <h2>1. One sample tag</h2><p class="rs">An exact-size picture of one tag (${size.w} × ${size.h} in). In Canva: Create a design → Custom size ${size.w} × ${size.h} in, then Uploads → upload this file and drag it on.</p>
     <button class="btn alt" id="cvSvg" ${pick.length ? '' : 'disabled'}>Download sample tag${pick[0] ? ` (${esc(pick[0].tag_no)})` : ''}</button>
-    <h2>2. All the tags as a list</h2><p class="rs">For Canva’s Bulk Create: make one tag design in Canva, then Apps → Bulk create → Upload data and pick this file. Connect Description, Price and Code to the text boxes, and Canva makes one tag per row.</p>
+    <h2>2. All the tags as a list</h2><p class="rs">For Canva’s Bulk Create: make one tag design in Canva, then Apps → Bulk create → Upload data and pick this file. Connect Title, Description, Price and Code to the text boxes, and Canva makes one tag per row.</p>
     <button class="btn alt" id="cvCsv" ${pick.length ? '' : 'disabled'}>Download list of ${pick.length} tag${pick.length === 1 ? '' : 's'} (CSV)</button>`;
   },
   tags() {
     S.tagQueue = S.tagQueue.filter(id => itemById(id));
     const size = TAG_SIZES[localStorage.getItem('tagSize') || '4x3'];
     const needing = S.items.filter(i => i.needs_tag && ON_HAND.includes(i.status) && !S.tagQueue.includes(i.id));
-    return `<h1>Price tags</h1><p class="rs">Tags leave off private notes like what she paid, shipping and where it came from. Read the wording before printing.</p>
-    ${tip('tags', `<ol><li>This shows the tag for the item you opened. To print several at once, tap <b>Add all that need a tag</b>.</li><li>Check the wording on each tag. Changes are saved to the item, so next time it’s ready.</li><li>Tap <b>Print</b>. Print on card stock and cut along the dotted lines.</li></ol>`)}
+    return `<p class="rs">Tags leave off private notes like what she paid, shipping and where it came from. Read the wording before printing.</p>
+    ${tip('tags', `<ol><li>This shows the tag for the item you opened. To print several at once, tap <b>Add all that need a tag</b>.</li><li>Check the wording on each tag. Changes are saved to the item, so next time it’s ready.</li><li>Tap <b>Print</b>, or <b>Email as Word file</b> to send the tags to someone, such as the store, or open them in Word. Print on card stock and cut along the dotted lines.</li></ol>`)}
     <div class="field"><label for="tsz">Tag size</label><select id="tsz">${Object.entries(TAG_SIZES).map(([k, v]) => `<option value="${k}" ${size === v ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
     ${needing.length ? `<button class="btn alt" id="addNeeding">Add all ${needing.length} that need a tag</button>` : ''}
     ${S.tagQueue.length ? S.tagQueue.map(id => { const i = itemById(id), t = tagFields(i); return `<div class="sum">
       <div class="tagwrap">${tagHtml(t, size)}</div>
       <details><summary class="rs">Change the wording</summary>
-      <div class="field"><label for="tb-${id}">Description</label><textarea id="tb-${id}" data-tf="tag_blurb" data-id="${id}" rows="4">${esc(t.blurb)}</textarea></div>
+      <div class="field"><label for="tb-${id}">Description</label><textarea id="tb-${id}" data-tf="tag_blurb" data-id="${id}" rows="4">${esc(t.full)}</textarea><div class="rs">The title is the item’s short name. Change it with Edit on the item.</div></div>
       <div class="two"><div class="field"><label for="td-${id}">Size</label><input id="td-${id}" data-tf="dimensions" data-id="${id}" value="${esc(t.dims)}" placeholder='17"h x 27"w x 8"d'></div>
       <div class="field"><label for="tp-${id}">Price is</label><select id="tp-${id}" data-tf="tag_price_note" data-id="${id}">${['', 'each', 'the pair', 'the set'].map(o => `<option value="${o}" ${t.note === o ? 'selected' : ''}>${o || 'just the price'}</option>`).join('')}</select></div></div>
       <div class="field"><label for="tc-${id}">Code</label><input id="tc-${id}" data-tf="tag_code" data-id="${id}" value="${esc(t.code)}"></div></details>
-      <button class="btn alt sm" data-unq="${id}">Take off this sheet</button></div>`; }).join('') : '<p class="empty">No tags yet. Open an item and tap Price tag.</p>'}
-    ${S.tagQueue.length ? `<button class="btn" id="doPrint">Print ${S.tagQueue.length} tag${S.tagQueue.length > 1 ? 's' : ''}</button><button class="btn alt" id="tagsDone">They’re printed: mark these as tagged</button>` : ''}`;
+      <button class="btn alt sm" data-unq="${id}">Take off this sheet</button></div>`; }).join('') : `<p class="empty">No tags on this sheet yet. Open an item and tap Price tag${needing.length ? ', or add all that need one' : ''}.</p>`}
+    ${S.tagQueue.length ? `<div class="btns"><button class="btn" id="doWord">Email as Word file</button><button class="btn" id="doPrint">Print ${S.tagQueue.length} tag${S.tagQueue.length > 1 ? 's' : ''}</button></div><button class="btn alt" id="tagsDone" style="margin-top:10px">They’re made: mark these as tagged</button>` : ''}
+    <button class="btn alt sm" data-go="canva" style="margin-top:28px">Canva test</button>`;
   },
   async checks() {
     const [sales, checks] = await Promise.all([
@@ -429,7 +441,7 @@ const V = {
     ]);
     S.sales = sales; S.checks = checks;
     for (const s of sales) S.check.fees[s.id] ||= { nb: num(s.nb_fee_pct), cc: num(s.card_fee) };
-    return `<h1>Nick Brock check</h1>${stubHtml()}
+    return `<h2>Nick Brock check</h2>${stubHtml()}
     <div ${S.stub?.parsed ? 'hidden' : ''}><h2>Or close it out by hand</h2>
     <div class="two"><div class="field"><label for="ca">Check amount $</label><input id="ca" inputmode="decimal" value="${esc(S.check.amount ?? '')}"></div><div class="field"><label for="cd">Date</label><input id="cd" type="date" value="${S.check.date || today()}"></div></div>
     <h2>Sales waiting on payment</h2>${sales.length ? sales.map(s => { const i = itemById(s.item_id) || {}; const f = S.check.fees[s.id]; return `<div class="sum"><label class="chk"><input type="checkbox" data-tick="${s.id}" ${S.check.ticked[s.id] ? 'checked' : ''}><span>${esc(i.tag_no)} · ${esc(i.title)}<br><span class="rs">Sold ${money(s.sale_price)} on ${esc(fmtDate(s.sale_date))}${s.buyer ? ' to ' + esc(s.buyer) : ''}</span></span><b data-net="${s.id}"></b></label>
@@ -442,7 +454,7 @@ const V = {
     S.expenses = await must(sb.from('expenses').select('*').gte('spent_on', `${y}-01-01`).order('spent_on', { ascending: false }));
     const month = today().slice(0, 7), mine = S.expenses.filter(e => e.spent_on.startsWith(month));
     const hasRent = mine.some(e => e.category === 'Booth rent');
-    return `<h1>Expenses</h1><div class="sum"><div class="lbl">This month</div><div class="big">${money(mine.reduce((a, e) => a + num(e.amount), 0))}</div><div class="rs">This year: ${money(S.expenses.reduce((a, e) => a + num(e.amount), 0))}</div></div>
+    return `<div class="sum"><div class="lbl">This month</div><div class="big">${money(mine.reduce((a, e) => a + num(e.amount), 0))}</div><div class="rs">This year: ${money(S.expenses.reduce((a, e) => a + num(e.amount), 0))}</div></div>
     ${hasRent ? '' : `<button class="btn alt" id="addRent">Add this month’s booth rent, ${money(S.settings.monthly_rent)}</button>`}
     <h2>Add an expense</h2><div class="two"><div class="field"><label for="xd">Date</label><input id="xd" type="date" value="${today()}"></div><div class="field"><label for="xa">Amount $</label><input id="xa" inputmode="decimal"></div></div>
     <div class="field"><label for="xc">Category</label><select id="xc">${EXP_CATS.map(c => `<option>${c}</option>`).join('')}</select></div>
@@ -454,7 +466,7 @@ const V = {
     const log = await must(sb.from('change_log').select('*').order('at', { ascending: false }).limit(30));
     const onHand = S.items.filter(i => ON_HAND.includes(i.status));
     S.rec = await monthData();
-    return `<h1>Records</h1><div class="sum"><dl class="kv"><dt>Items on hand</dt><dd>${onHand.length}</dd><dt>Their all-in cost</dt><dd>${money(onHand.reduce((a, i) => a + num(i.all_in_cost), 0))}</dd><dt>Their sticker prices</dt><dd>${money(onHand.reduce((a, i) => a + num(i.list_price), 0))}</dd></dl></div>
+    return `<div class="sum"><dl class="kv"><dt>Items on hand</dt><dd>${onHand.length}</dd><dt>Their all-in cost</dt><dd>${money(onHand.reduce((a, i) => a + num(i.all_in_cost), 0))}</dd>${(n => n ? `<dt>Cost not entered</dt><dd>${n} item${n > 1 ? 's' : ''}</dd>` : '')(onHand.filter(i => !costKnown(i)).length)}<dt>Their sticker prices</dt><dd>${money(onHand.reduce((a, i) => a + num(i.list_price), 0))}</dd></dl></div>
     <h2>Month by month</h2>
     <div class="field"><label for="recMonth">Month</label><select id="recMonth">${S.rec.months.map(m => `<option value="${m}" ${m === S.recMonth ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></div>
     <div class="chips" id="recKinds">${REC_KINDS.map(([k, t]) => `<button class="chip" data-reck="${k}" aria-pressed="${k === S.recKind}">${t}</button>`).join('')}</div>
@@ -472,7 +484,7 @@ const V = {
     // Removing hides a place or repairer from every list. Nothing is deleted
     // from the records; adding the same name again brings it back.
     const list = kind => S.places.filter(p => p.kind === kind && p.active && p.name !== STEVES).map(p => `<div class="line"><span>${esc(p.name)}</span>${p.name === HOARD ? '<span class="rs">default</span>' : `<button class="btn alt sm" data-remove="${p.id}" aria-label="Remove ${esc(p.name)}" style="width:auto">🗑 Remove</button>`}</div>`).join('');
-    return `<h1>Settings</h1>
+    return `
     <h2>Pricing</h2><div class="two"><div class="field"><label for="s-mk">Default markup %</label><input id="s-mk" inputmode="decimal" value="${num(s.default_markup_pct)}"></div><div class="field"><label for="s-nb">Nick Brock fee %</label><input id="s-nb" inputmode="decimal" value="${num(s.nb_fee_pct)}"></div></div>
     <h2>Booth</h2><div class="field"><label for="s-rent">Monthly booth rent $</label><input id="s-rent" inputmode="decimal" value="${num(s.monthly_rent)}"></div>
     <h2>Backups</h2><div class="field"><label for="s-fq">Email a backup</label><select id="s-fq">${[['weekly', 'Weekly'], ['biweekly', 'Every 2 weeks'], ['monthly', 'Monthly'], ['off', 'Off']].map(([v, t]) => `<option value="${v}" ${s.backup_frequency === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
@@ -490,28 +502,71 @@ const V = {
     <h2>Account</h2><button class="btn alt" id="signOut">Sign out of this device</button>`;
   },
   import() {
-    return `<h1>Import workbook</h1>
+    return `
     <p class="rs">Reads the "10.12.26 ACTIVE 2026" and "SOLD 2026" tabs. Nothing is changed until you press Import. Running it again later updates imported items by tag number and adds new ones, so it can be re-run at Christmas with her latest copy.</p>
     <label class="photo" for="wb">Choose her .xlsx file<input id="wb" type="file" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
     <div id="impOut"></div>`;
   }
 };
 
+// The search box stays put while the results under it change, so the keyboard opens only when she taps the
+// box and stays open while she types.
+function listPage() {
+  const hidden = S.showSold && S.view !== 'sell';
+  return `<div class="search"><svg width="22" height="22" viewBox="0 0 24 24">${ICONS.find}</svg><input id="q" type="search" placeholder="Tag or words" value="${esc(S.q)}" aria-label="Search items" autocomplete="off">${micBtn('q')}</div><div class="michint" id="mh-q" role="status" hidden></div>
+    <div class="field" style="margin:10px 0 0"><label for="catSel">Show</label><select id="catSel"><option value="">${S.view === 'find' ? 'All categories' : 'Choose a category…'}</option>${S.categories.slice().sort((a, b) => a.name.localeCompare(b.name) || a.prefix.localeCompare(b.prefix)).map(c => { const n = S.items.filter(i => i.prefix === c.prefix && (hidden || inList(i))).length; return n || S.cat === c.prefix ? `<option value="${esc(c.prefix)}" ${S.cat === c.prefix ? 'selected' : ''}>${esc(c.name)} (${esc(c.prefix)}) · ${n}</option>` : ''; }).join('')}</select></div>
+    <div id="results">${listResults()}</div>`;
+}
+// Something sold lists only what can still be sold.
+const inList = i => (S.view === 'sell' ? ['in_stock', 'on_hold'] : ON_HAND).includes(i.status);
+function listResults() {
+  const q = S.q.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean), sell = S.view === 'sell';
+  if (S.view !== 'find' && !words.length && !S.cat) return `<p class="empty">Type or say a few words, like “chinese bowl”, or a tag number.</p>`;
+  let list = S.items.filter(i => (S.showSold && !sell) || inList(i));
+  // Search the tag, words and category name ("pain" finds the Paintings).
+  // Groups whose category name matches come first.
+  const catHit = i => words.length && words.every(w => catName(i.prefix).toLowerCase().includes(w));
+  if (words.length) list = list.filter(i => { const h = `${i.tag_no} ${i.title} ${i.description || ''} ${i.source || ''} ${catName(i.prefix)}`.toLowerCase(); return words.every(w => h.includes(w)); });
+  const f = { tag: i => i.needs_tag, rep: i => i.out_for_repair, pay: i => i.status === 'sold_awaiting_payment' };
+  const base = S.cat ? list.filter(i => i.prefix === S.cat) : list;
+  const counts = Object.fromEntries(Object.entries(f).map(([k, fn]) => [k, base.filter(fn).length])); // counts follow the search and category
+  if (S.filter) list = list.filter(f[S.filter]);
+  if (S.cat) list = list.filter(i => i.prefix === S.cat);
+  // Best matches first: the word in the item's name, then its description, then only its category.
+  const rank = i => { if (!words.length) return 0; const t = ` ${String(i.tag_no)} ${i.title}`.toLowerCase(), d = ` ${i.description || ''} ${i.source || ''}`.toLowerCase();
+    let r = 0; for (const w of words) r += t.includes(' ' + w) ? 8 : t.includes(w) ? 6 : d.includes(' ' + w) ? 4 : d.includes(w) ? 3 : 1; return r; };
+  list.sort((a, b) => (rank(b) - rank(a)) || (catHit(b) - catHit(a)) || a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
+  const shown = list.slice(0, 300);
+  signedSmall(shown.map(i => (S.photos[i.id] || [])[0]).filter(Boolean)).then(() => { for (const im of shown) { const p = (S.photos[im.id] || [])[0]; const el = document.querySelector(`[data-i="${im.id}"] .th`); if (p && smallUrl(p) && el && !el.querySelector('img')) el.innerHTML = `<img src="${esc(smallUrl(p))}" alt="" loading="lazy">`; } });
+  let out = S.view !== 'find' ? '' : `<div class="chips"><button class="chip" data-f="tag" aria-pressed="${S.filter === 'tag'}">Needs tag<b>${counts.tag}</b></button><button class="chip" data-f="rep" aria-pressed="${S.filter === 'rep'}">Out for repair<b>${counts.rep}</b></button><button class="chip" data-f="pay" aria-pressed="${S.filter === 'pay'}">Waiting on payment<b>${counts.pay}</b></button><button class="chip" id="showSold" aria-pressed="${S.showSold}">Include sold</button></div>`;
+  let last = null;
+  for (const i of shown) {
+    const c = i.prefix ? `${i.prefix} ${catName(i.prefix)}` : 'Other';
+    if (c !== last) { out += `<div class="cat">${esc(c)}</div>`; last = c; }
+    out += `<button class="row" ${sell ? 'data-sell' : 'data-i'}="${i.id}">${thumb(i)}<div class="rtag">${esc(i.tag_no)}</div><div class="rd">${esc(fullDesc(i))}</div><div class="rf">${flags(i) ? `<div class="rs">${flags(i)}</div>` : ''}${!i.out_for_repair || i.location !== repairAt(i) ? `<div class="rs one">${esc(i.location)}</div>` : ''}</div><div class="rp"><b>${i.list_price != null ? money(i.list_price) : '—'}</b>${sell ? '' : onHand(i) === 'undefined' ? `<span class="age undef" data-setdate="${i.id}">on hand undefined</span>` : onHand(i) ? `<span class="age">on hand ${onHand(i)}</span>` : ''}${costKnown(i) ? `cost ${money(i.all_in_cost)}` : 'cost not entered'}</div></button>`;
+  }
+  if (!S.items.length) out += `<p class="empty">No items yet. Add one, or import her workbook from Settings.</p>`;
+  else if (!list.length) out += `<p class="empty">Nothing matches. Try fewer words.</p>`;
+  else if (list.length > shown.length) out += `<p class="rs">Showing the first ${shown.length} of ${list.length}. Type more to narrow it.</p>`;
+  return out;
+}
+const showResults = () => { const el = document.getElementById('results'); if (el) el.innerHTML = listResults(); };
+
 function itemForm(i) {
   const edit = !!i; const pl = S.places.filter(p => p.kind === 'place' && p.active && p.name !== STEVES);
   // Default markup unless the item already has its own price (typed,
   // custom %, or imported from her workbook).
   S.priceMode = edit ? (i.price_mode === 'percent' ? 'percent' : (i.price_mode === 'default' || i.list_price == null) ? 'default' : 'fixed') : (S.priceMode || 'default');
-  return `${edit ? `` : ''}<h1>${edit ? 'Edit item' : 'Add item'}</h1>
+  return `
   ${edit ? '' : `<label class="photo" for="ph">${S.newPhoto ? `<img src="${S.newPhoto.url}" alt="New photo">` : 'Tap to add a photo'}<input id="ph" type="file" accept="image/*"></label>`}
   ${edit ? '' : `<label class="btn alt" style="display:grid;place-items:center;margin:8px 0" for="rc" id="rcLbl">${S.newReceipt ? '🧾 Purchase receipt added ✓ (tap to change)' : '🧾 Add purchase receipt (optional)'}<input id="rc" type="file" accept="image/*,application/pdf" hidden></label>`}
   ${edit ? '' : `<div class="field"><label for="ftype">Item type</label><select id="ftype"><option value="">Choose a type…</option>${S.categories.slice().sort((a, b) => a.name.localeCompare(b.name) || a.prefix.localeCompare(b.prefix)).map(c => `<option value="${esc(c.prefix)}">${esc(c.name)} (${esc(c.prefix)})</option>`).join('')}${S.categories.some(c => c.prefix === UNCAT.prefix) ? '' : `<option value="${UNCAT.prefix}">${UNCAT.name} (${UNCAT.prefix})</option>`}<option value="__add">+ Add a new type…</option></select></div>
   <div id="newTypeWrap" hidden><div class="two"><div class="field"><label for="ntName">New type name</label><input id="ntName" placeholder="Sterling silver"></div><div class="field"><label for="ntCode">Tag letters (1 to 3)</label><input id="ntCode" maxlength="3" autocapitalize="characters" autocomplete="off" placeholder="SS"></div></div></div>`}
-  <div class="two"><div class="field"><label for="ft">Tag number</label><input id="ft" autocapitalize="characters" autocomplete="off" value="${esc(i?.tag_no)}" placeholder="${edit ? 'C172' : 'Pick a type'}"></div><div class="field"><label for="fp">Purchase price $</label><input id="fp" inputmode="decimal" value="${i?.purchase_price ?? ''}"></div></div>
+  <div class="two"><div class="field"><label for="ft">Tag number</label><input id="ft" autocapitalize="characters" autocomplete="off" value="${esc(i?.tag_no)}" placeholder="${edit ? 'C172' : 'Pick a type'}"></div><div class="field"><label for="fp">Purchase price $</label><input id="fp" inputmode="decimal" value="${i && costKnown(i) ? i.purchase_price : ''}" placeholder="0 if free"></div></div>
   <div class="rs" id="tagHint">&nbsp;</div>
-  <div class="field"><label for="fn">Short name</label><input id="fn" value="${esc(i?.title)}" placeholder="Bowl, famille rose"></div>
+  <div class="field"><label for="fn">Short name</label><div class="withmic"><input id="fn" value="${esc(i?.title)}" placeholder="Bowl, famille rose">${micBtn('fn')}</div><div class="michint" id="mh-fn" role="status" hidden></div></div>
   <div class="field"><label for="fsrc">Source (seller or auction)</label><input id="fsrc" value="${esc(i?.source)}" placeholder="Leland Little, lot 212"></div>
-  <div class="field"><label for="fd">Description (optional)</label><textarea id="fd" rows="2">${esc(i?.description)}</textarea></div>
+  <div class="field"><label for="fd">Description (optional)</label><div class="withmic"><textarea id="fd" rows="3">${esc(i?.description)}</textarea>${micBtn('fd')}</div><div class="michint" id="mh-fd" role="status" hidden></div></div>
   <div class="two"><div class="field"><label for="fr">Repair $</label><input id="fr" inputmode="decimal" value="${i?.repair_cost ?? ''}" placeholder="0"></div><div class="field"><label for="fs">Shipping $</label><input id="fs" inputmode="decimal" value="${i?.shipping_cost ?? ''}" placeholder="0"></div></div>
   <div class="field"><label for="fdate">Bought on</label><input id="fdate" type="date" value="${i?.purchase_date || today()}"></div>
   <h2>List price</h2><div class="chips" style="margin:6px 0"><button class="chip" data-pm="default" aria-pressed="${S.priceMode === 'default'}">Default +${num(S.settings.default_markup_pct)}%</button><button class="chip" data-pm="percent" aria-pressed="${S.priceMode === 'percent'}">Custom %</button><button class="chip" data-pm="fixed" aria-pressed="${S.priceMode === 'fixed'}">Set price</button></div>
@@ -530,6 +585,7 @@ function computeList() {
     const mk = list != null && all > 0 ? Math.round((list / all - 1) * 1000) / 10 : null;
     return { list, note: mk == null ? 'List, typed' : `List, typed: all-in ${money(all)} + ${mk}% markup` };
   }
+  if (!all) return { list: null, pct: S.priceMode === 'percent' ? num(val('fpct')) : num(S.settings.default_markup_pct), note: 'List: enter the purchase price, or tap Set price' };
   const pct = S.priceMode === 'percent' ? num(val('fpct')) : num(S.settings.default_markup_pct);
   return { list: Math.round(all * (1 + pct / 100)), pct, note: `List, all-in ${money(all)} + ${pct}%` };
 }
@@ -555,6 +611,7 @@ function diff(o, n, label) {
 }
 
 // ---------- per-view wiring ----------
+function wireList() { document.getElementById('catSel').onchange = e => { S.cat = e.target.value; showResults(); }; }
 const after = {
   login() {
     document.getElementById('loginForm').onsubmit = async e => {
@@ -578,17 +635,16 @@ const after = {
       if (error) { document.getElementById('resetErr').textContent = error.message; return; }
       S.recovering = false; history.replaceState(null, '', location.pathname); toast('Password saved. You’re signed in.');
       if (!S.items.length) await loadAll();
-      go('find');
+      go('home');
     });
   },
-  find() { document.getElementById('catSel').onchange = e => { S.cat = e.target.value; render(); };
-    const q = document.getElementById('q'); if (S.focusSearch) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } },
+  find: wireList, search: wireList, sell: wireList,
   add() { wireForm(null); },
   edit() { wireForm(itemById(S.item)); },
   sold() {
     const i = itemById(S.item);
     const upd = () => { const p = num(val('sp')), fee = Math.round(p * num(S.settings.nb_fee_pct)) / 100, net = p - fee - num(val('cc')) - num(val('ex')), prof = net - num(i.all_in_cost);
-      document.getElementById('soldSum').innerHTML = `<dl class="kv"><dt>Sold for</dt><dd>${money(p)}</dd><dt>Nick Brock ${num(S.settings.nb_fee_pct)}%</dt><dd class="neg">−${money(fee)}</dd><dt>CC charge</dt><dd class="neg">−${money(num(val('cc')))}</dd><dt>Extra comm</dt><dd class="neg">−${money(num(val('ex')))}</dd><dt class="total">Net check</dt><dd class="total">${money(net)}</dd><dt>Profit after all-in cost</dt><dd class="${prof < 0 ? 'neg' : 'pos'}">${money(Math.round(prof * 100) / 100)}</dd></dl>`; };
+      document.getElementById('soldSum').innerHTML = `<dl class="kv"><dt>Sold for</dt><dd>${money(p)}</dd><dt>Nick Brock ${num(S.settings.nb_fee_pct)}%</dt><dd class="neg">−${money(fee)}</dd><dt>CC charge</dt><dd class="neg">−${money(num(val('cc')))}</dd><dt>Extra comm</dt><dd class="neg">−${money(num(val('ex')))}</dd><dt class="total">Net check</dt><dd class="total">${money(net)}</dd><dt>Profit after all-in cost</dt>${costKnown(i) ? `<dd class="${prof < 0 ? 'neg' : 'pos'}">${money(Math.round(prof * 100) / 100)}</dd>` : '<dd>Cost not entered</dd>'}</dl>`; };
     ['sp', 'cc', 'ex'].forEach(id => document.getElementById(id).oninput = upd); upd();
     document.getElementById('saveSale').onclick = busy(async () => {
       if (num(val('sp')) <= 0) return toast('Enter what it sold for.');
@@ -663,6 +719,13 @@ const after = {
       const open = f.closest('details'); render(); if (open) setTimeout(() => document.getElementById(f.id)?.closest('details')?.setAttribute('open', ''), 50);
     }));
     fitTags(document);
+    const wd = document.getElementById('doWord'); if (wd) wd.onclick = busy(async () => {
+      const size = TAG_SIZES[localStorage.getItem('tagSize') || '4x3'], items = S.tagQueue.map(itemById);
+      // The tags on screen are already shrunk to fit, so Word uses the same writing size.
+      const px = [...$main.querySelectorAll('.ptag-in')].map(el => parseFloat(el.style.fontSize));
+      const name = items.length === 1 ? `Price tag ${items[0].tag_no}.docx` : `Price tags ${today()}.docx`;
+      await saveFile(name, tagsDocx(items.map(tagFields), size, px));
+    });
     const pr = document.getElementById('doPrint'); if (pr) pr.onclick = () => {
       const size = TAG_SIZES[localStorage.getItem('tagSize') || '4x3'];
       let area = document.getElementById('printArea'); if (!area) { area = document.createElement('div'); area.id = 'printArea'; document.body.append(area); }
@@ -673,7 +736,7 @@ const after = {
     const dn = document.getElementById('tagsDone'); if (dn) dn.onclick = busy(async () => {
       // Lock in the printed code so a reprint later shows the same one.
       for (const id of S.tagQueue) { const i = itemById(id); if (!i) continue; const ch = {}; if (i.needs_tag) ch.needs_tag = false; if (!i.tag_code) ch.tag_code = defaultCode(i); if (Object.keys(ch).length) { await must(sb.from('items').update(ch).eq('id', id)); await refreshItem(id); } }
-      S.tagQueue = []; saveQueue(); toast('Marked as tagged.'); go('find');
+      S.tagQueue = []; saveQueue(); toast('Marked as tagged.'); goHome();
     });
   },
   checks() {
@@ -819,18 +882,28 @@ const privateTag = (seg, i) => { const t = seg.trim(); if (!t) return true;
   if (i.source && t.toLowerCase().includes(String(i.source).toLowerCase())) return true;
   return false; };
 const cleanBlurb = (text, i) => (text || '').split(',').filter(seg => !privateTag(seg, i)).map(x => x.trim()).join(', ').replace(/\s+/g, ' ').trim();
-const defaultBlurb = i => cleanBlurb(i.description, i) || cleanBlurb(i.title, i) || i.title || '';
+// The title goes on its own line. Imported descriptions start with the title, so it is taken off the front of the description.
+const defaultTitle = i => { const t = i.title === '(no description)' ? '' : i.title || ''; return cleanBlurb(t, i) || (cleanBlurb(i.description, i) ? '' : t); };
+const splitTitle = (title, blurb) => {
+  // The import cut long titles short with "…"; the description then says it all.
+  if (title.endsWith('…') && blurb) return ['', blurb];
+  const t = title.toLowerCase(), b = blurb.toLowerCase();
+  if (!t || !b.startsWith(t)) return [title, blurb];
+  const rest = blurb.slice(t.length);
+  return !rest || /^\s*[,.;:]/.test(rest) ? [title, rest.replace(/^[\s,.;:]+/, '')] : ['', blurb];
+};
+const defaultBlurb = i => cleanBlurb(i.description, i);
 const defaultCode = i => { const d = i.purchase_date ? new Date(i.purchase_date + 'T12:00:00') : new Date(); return `KC-${i.tag_no}-${d.getMonth() + 1}${String(d.getFullYear()).slice(2)}`; };
-const tagFields = i => ({ blurb: i.tag_blurb || defaultBlurb(i), dims: i.dimensions || '', note: i.tag_price_note || '', code: i.tag_code || defaultCode(i), price: i.list_price });
+const tagFields = i => ({ ...(([title, blurb]) => ({ title, blurb }))(splitTitle(defaultTitle(i), i.tag_blurb || defaultBlurb(i))), full: i.tag_blurb || defaultBlurb(i), dims: i.dimensions || '', note: i.tag_price_note || '', code: i.tag_code || defaultCode(i), price: i.list_price });
 const tagHtml = (t, size) => `<div class="ptag" style="width:${size.w}in;height:${size.h}in"><div class="ptag-in">
-  <div class="ptag-h">Antiques Acquired</div><div class="ptag-b">${esc(t.blurb)}</div>${t.dims ? `<div class="ptag-d">${esc(t.dims)}</div>` : ''}
+  <div class="ptag-h">Antiques Acquired</div>${t.title ? `<div class="ptag-t">${esc(t.title)}</div>` : ''}${t.blurb ? `<div class="ptag-b">${esc(t.blurb)}</div>` : ''}${t.dims ? `<div class="ptag-d">${esc(t.dims)}</div>` : ''}
   <div class="ptag-p">${t.price != null ? '$' + Math.round(num(t.price)).toLocaleString('en-US') : ''}${t.note ? ' ' + esc(t.note) : ''}</div><div class="ptag-c">${esc(t.code)}</div></div></div>`;
 // ----- Canva export -----
 const canvaItems = (w = S.canvaWhich) => S.items.filter(i => ON_HAND.includes(i.status) && (w === 'all' || i.needs_tag)).sort((a, b) => a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true }));
 const priceText = t => (t.price != null ? '$' + Math.round(num(t.price)).toLocaleString('en-US') : '') + (t.note ? ' ' + t.note : '');
 function tagsCsv(items) {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['Tag', 'Description', 'Size', 'Price', 'Code']].concat(items.map(i => { const t = tagFields(i); return [i.tag_no, t.blurb, t.dims, priceText(t), t.code]; }));
+  const rows = [['Tag', 'Title', 'Description', 'Size', 'Price', 'Code']].concat(items.map(i => { const t = tagFields(i); return [i.tag_no, t.title, t.blurb, t.dims, priceText(t), t.code]; }));
   return '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
 }
 function download(name, text, type) {
@@ -846,7 +919,9 @@ function tagSvg(t, size) {
     if (line) out.push(line); return out; };
   let f = 17, blocks;
   for (; f >= 6; f -= 0.5) {
-    blocks = [{ lines: ['ANTIQUES ACQUIRED'], px: f * 1.1, sp: 0.15 }, { lines: wrap(t.blurb, f), px: f, sp: 0.35 }];
+    blocks = [{ lines: ['ANTIQUES ACQUIRED'], px: f * 1.1, sp: 0.15 }];
+    if (t.title) blocks.push({ lines: wrap(t.title, f * 1.1, true), px: f * 1.1, bold: true, sp: 0.35 });
+    if (t.blurb) blocks.push({ lines: wrap(t.blurb, f), px: f, sp: 0.35 });
     if (t.dims) blocks.push({ lines: wrap(t.dims, f * 0.95), px: f * 0.95, sp: 0.35 });
     blocks.push({ lines: [priceText(t)], px: f * 1.3, bold: true, sp: 0.6 }, { lines: [t.code], px: f * 0.85, sp: 0.2 });
     const tall = blocks.reduce((n, b) => n + b.px * b.sp + b.lines.length * b.px * 1.3, 0);
@@ -855,6 +930,33 @@ function tagSvg(t, size) {
   let y = pad, svg = '';
   for (const b of blocks) { y += b.px * b.sp; for (const l of b.lines) { y += b.px * 1.3; svg += `<text x="${W / 2}" y="${(y - b.px * 0.3).toFixed(1)}" font-family="Georgia, 'Times New Roman', serif" font-size="${b.px.toFixed(1)}" ${b.bold ? 'font-weight="bold" ' : ''}${b.lines[0] === 'ANTIQUES ACQUIRED' ? 'letter-spacing="1.5" ' : ''}text-anchor="middle" fill="#111">${esc(l)}</text>`; } }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size.w}in" height="${size.h}in" viewBox="0 0 ${W} ${H}"><rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" fill="#fff" stroke="#999" stroke-dasharray="4 3"/>${svg}</svg>`;
+}
+// The tags as a Word document: one table per file, each cell the exact size of a tag, dashed cut lines.
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+function tagsDocx(tags, size, px) {
+  const tw = inches => Math.round(inches * 1440), x = s => esc(String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ''));
+  const line = (text, pxs, { bold, caps, before = 0 } = {}) => text ? `<w:p><w:pPr><w:spacing w:before="${Math.round(before * 15)}" w:after="0"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:cs="Georgia"/>${bold ? '<w:b/>' : ''}${caps ? '<w:smallCaps/>' : ''}<w:sz w:val="${Math.max(8, Math.round(pxs * 1.5))}"/></w:rPr><w:t xml:space="preserve">${x(text)}</w:t></w:r></w:p>` : '';
+  const cell = (t, f) => `<w:tc><w:tcPr><w:tcW w:w="${tw(size.w)}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${t ? line('Antiques Acquired', f * 1.25, { caps: true }) + line(t.title, f * 1.1, { bold: true, before: f * 0.4 }) + line(t.blurb, f, { before: f * 0.3 }) + line(t.dims, f * 0.95, { before: f * 0.4 }) + line(priceText(t), f * 1.3, { bold: true, before: f * 0.6 }) + line(t.code, f * 0.85, { before: f * 0.2 }) : '<w:p/>'}</w:tc>`;
+  let rows = '';
+  for (let k = 0; k < tags.length; k += size.cols) rows += `<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="${tw(size.h)}" w:hRule="exact"/></w:trPr>${Array.from({ length: size.cols }, (_, c) => cell(tags[k + c], px[k + c] || 14)).join('')}</w:tr>`;
+  const edge = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(e => `<w:${e} w:val="dashed" w:sz="4" w:space="0" w:color="999999"/>`).join('');
+  const side = tw((8.5 - size.w * size.cols) / 2), head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const doc = `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tblPr><w:tblW w:w="${tw(size.w * size.cols)}" w:type="dxa"/><w:jc w:val="center"/><w:tblBorders>${edge}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="${tw(0.2)}" w:type="dxa"/><w:right w:w="${tw(0.2)}" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${`<w:gridCol w:w="${tw(size.w)}"/>`.repeat(size.cols)}</w:tblGrid>${rows}</w:tbl><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="${tw(0.4)}" w:right="${side}" w:bottom="${tw(0.35)}" w:left="${side}" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+  const enc = new TextEncoder();
+  return new Blob([makeZip([
+    ['[Content_Types].xml', `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${DOCX}.main+xml"/></Types>`],
+    ['_rels/.rels', `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ['word/document.xml', doc]
+  ].map(([name, text]) => ({ name, data: enc.encode(text) })))], { type: DOCX });
+}
+// On an iPhone or iPad a file goes to the share sheet, which offers Mail, Word, Print and Save to Files. Elsewhere it downloads.
+async function saveFile(name, blob) {
+  const file = new File([blob], name, { type: blob.type });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { return await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  download(name, blob, blob.type);
+  toast('Saved to your Downloads. Attach it to an email, or open it in Word.');
 }
 // Shrink the writing on a tag until it fits.
 function fitTags(root) {
@@ -974,6 +1076,43 @@ function wireStub() {
   });
 }
 
+// ---------- speaking instead of typing ----------
+// Uses the device's own speech recognition. Apple leaves that out of apps opened from the iPhone Home Screen
+// (WebKit bug 225298), so there, and wherever it fails, the button opens the keyboard and points to the
+// keyboard's own microphone key.
+const micBtn = id => `<button type="button" class="mic" data-mic="${id}" aria-label="Speak instead of typing"><svg viewBox="0 0 24 24">${ICONS.mic}</svg></button>`;
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+let micOff = !Speech || navigator.standalone === true, rec = null;
+function micHint(id, text) { const h = document.getElementById('mh-' + id); if (h) { h.hidden = !text; h.textContent = text || ''; } }
+function stopMic() { const r = rec; rec = null; try { r?.abort(); } catch { } }
+function dictate(id) {
+  const el = document.getElementById(id), btn = document.querySelector(`[data-mic="${id}"]`); if (!el || !btn) return;
+  if (rec) { const same = rec.box === id; if (same) return rec.stop(); stopMic(); document.querySelectorAll('.mic.on').forEach(b => b.classList.remove('on')); }
+  if (micOff) {
+    el.focus(); el.setSelectionRange?.(el.value.length, el.value.length);
+    return micHint(id, 'Now tap the microphone on the keyboard and talk.');
+  }
+  // Search starts over; the name and description add to what is there.
+  const before = id === 'q' ? '' : el.value.trim();
+  const r = rec = new Speech(); r.box = id; r.lang = 'en-US'; r.interimResults = true; r.continuous = false;
+  let alive = false, heard = false, failed = false;
+  const done = () => { clearTimeout(watch); btn.classList.remove('on'); if (rec === r) rec = null; };
+  const fail = () => { failed = true; micOff = true; done(); try { r.abort(); } catch { } micHint(id, 'Listening isn’t available here. Tap the microphone button again to use the one on the keyboard.'); };
+  // Some iPhones start listening but never answer.
+  const watch = setTimeout(() => { if (!alive && rec === r) fail(); }, 10000);
+  r.onstart = r.onaudiostart = () => { alive = true; if (rec === r) micHint(id, 'Listening… talk now.'); };
+  r.onresult = e => {
+    if (rec !== r) return; alive = heard = true;
+    const said = [...e.results].map(x => x[0].transcript).join(' ').replace(/\s+/g, ' ').trim();
+    el.value = before ? before + ' ' + said : id === 'fn' || id === 'fd' ? said.charAt(0).toUpperCase() + said.slice(1) : said;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  r.onerror = e => { if (rec !== r || e.error === 'aborted') return; if (e.error === 'no-speech') { alive = true; return; } fail(); };
+  r.onend = () => { if (failed || rec !== r) return; done(); micHint(id, heard ? '' : 'I didn’t hear anything. Tap the microphone and try again.'); };
+  btn.classList.add('on'); micHint(id, 'Starting the microphone…');
+  try { r.start(); } catch { fail(); }
+}
+
 // One pop-up box for questions: title, text, and the two button labels.
 function askBox(title, text, yes, no) {
   document.getElementById('modalTitle').textContent = title;
@@ -1072,6 +1211,8 @@ function wireForm(i) {
       S.categories.push(await must(sb.from('categories').insert({ ...UNCAT, confirmed: true }).select().single()));
     const c = computeList();
     const row = { tag_no: tag, prefix: prefixOf(tag), title, source: val('fsrc') || null, description: val('fd') || null, purchase_price: num(val('fp')), repair_cost: num(val('fr')), shipping_cost: num(val('fs')), purchase_date: val('fdate') || null, list_price: c.list, price_mode: S.priceMode, price_pct: S.priceMode === 'fixed' ? null : c.pct };
+    // A typed 0 means it was free. Left out until SQL 011 has added the column.
+    if (S.items.some(x => 'cost_is_zero' in x)) row.cost_is_zero = val('fp').trim() !== '' && num(val('fp')) === 0;
     if (i) { await must(sb.from('items').update(row).eq('id', i.id)); await refreshItem(i.id); toast('Saved.'); return go('item'); }
     let where = val('fw') || HOARD;
     if (where === '__add') { where = val('newFw').trim(); if (!where) { err.textContent = 'Type the new place, or pick one from the list.'; return; }
@@ -1150,7 +1291,7 @@ function monthList() {
   if (S.recKind === 'purchases') {
     const pb = S.items.filter(i => inM(i.purchase_date)).sort(byDate('purchase_date'));
     if (!pb.length) return none('purchases');
-    return pb.map(i => row(`<b>${esc(i.tag_no)}</b> ${esc(i.title)}`, esc(fmtDate(i.purchase_date)) + (i.source ? ' · from ' + esc(i.source) : ''), money(i.purchase_price), i.id)).join('')
+    return pb.map(i => row(`<b>${esc(i.tag_no)}</b> ${esc(i.title)}`, esc(fmtDate(i.purchase_date)) + (i.source ? ' · from ' + esc(i.source) : ''), costKnown(i) ? money(i.purchase_price) : 'Cost not entered', i.id)).join('')
       + total(`${pb.length} item${pb.length > 1 ? 's' : ''} bought`, money(pb.reduce((a, i) => a + num(i.purchase_price), 0)));
   }
   // Repairs: sent this month, and older ones that came back this month.
@@ -1343,17 +1484,20 @@ async function taxPdf(year) {
 // ---------- global events ----------
 document.addEventListener('click', e => {
   const sd = e.target.closest('[data-setdate]'); if (sd) { e.preventDefault(); e.stopPropagation(); return setPurchaseDate(sd.dataset.setdate); }
-  const b = e.target.closest('button,[data-i]'); if (!b) return;
+  const b = e.target.closest('button,[data-i],[data-sell]'); if (!b) return;
   if (b.dataset.i) return go('item', { item: b.dataset.i });
-  if (b.dataset.f) { S.filter = S.filter === b.dataset.f ? '' : b.dataset.f; return render(); }
+  if (b.dataset.sell) return go('sold', { item: b.dataset.sell });
+  if (b.dataset.mic) return dictate(b.dataset.mic);
+  if (b.dataset.f) { S.filter = S.filter === b.dataset.f ? '' : b.dataset.f; return showResults(); }
   if (b.id === 'showSold') { S.showSold = !S.showSold; return render(); }
   if (b.id === 'navBack') return goBack();
   if (b.id === 'navHome') return goHome();
-  if (b.dataset.go === 'find' && b.closest('nav') && S.view === 'find') return goHome();
+  if (b.dataset.go === 'home') return goHome();
+  if (LISTS.includes(b.dataset.go)) Object.assign(S, { q: '', filter: '', cat: '' });
   if (b.dataset.go) { if (b.dataset.go === 'add') { S.newPhoto = null; S.newReceipt = null; S.priceMode = 'default'; } go(b.dataset.go); }
 });
 let qTimer;
-document.addEventListener('input', e => { if (e.target.id === 'q') { S.q = e.target.value; clearTimeout(qTimer); qTimer = setTimeout(() => { S.focusSearch = true; render(); }, 120); } });
+document.addEventListener('input', e => { if (e.target.id === 'q') { S.q = e.target.value; clearTimeout(qTimer); qTimer = setTimeout(showResults, 120); } });
 
 // ---------- start ----------
 // Supabase holds a lock while this callback runs, so any Supabase call made
@@ -1367,12 +1511,12 @@ async function onSession(session) {
   if (was) return;
   try { await loadAll(); } catch (e) { $main.innerHTML = `<h1>Old Shit</h1><p class="err">Could not load: ${esc(e.message)}</p><p class="rs">If this is a new login, it may not have been added as a member yet.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut({ scope: 'local' }); return; }
   if (!S.role) { $main.innerHTML = `<h1>Not set up yet</h1><p class="rs">This login works but has not been added to the app. Ask Steve.</p><button class="btn alt" id="signOut2">Sign out</button>`; document.getElementById('signOut2').onclick = () => sb.auth.signOut({ scope: 'local' }); return; }
-  go('find');
+  go('home');
 }
 
 // Another device may have added or changed items. When the app comes back to the front, reload the list
 // (only on screens without a half-filled form, so nothing she is typing gets lost).
-const SAFE_TO_RELOAD = ['find', 'item', 'records'];
+const SAFE_TO_RELOAD = ['home', 'find', 'search', 'sell', 'item', 'records'];
 // A home-screen app on iPhone stays open in the background for days, so it
 // keeps running old code after an update. When it comes back to the front on
 // a safe screen, check the published version and reload the page if it changed.
