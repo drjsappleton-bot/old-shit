@@ -343,7 +343,7 @@ const V = {
     const paths = S.photos[i.id] || [], rcpts = S.receipts[i.id] || []; await signed([...paths, ...rcpts]);
     const [repairs, log] = await Promise.all([
       must(sb.from('repairs').select('*').eq('item_id', i.id).order('sent_date', { ascending: false })),
-      must(sb.from('change_log').select('*').or(`row_id.eq.${i.id},new_values->>item_id.eq.${i.id}`).order('at', { ascending: false }).limit(50))
+      must(sb.from('change_log').select('*').gte('at', LOG_FROM).or(`row_id.eq.${i.id},new_values->>item_id.eq.${i.id}`).order('at', { ascending: false }).limit(50))
     ]);
     const open = repairs.find(r => !r.returned_date);
     S.openRepair = open || null;
@@ -464,7 +464,7 @@ const V = {
     <h2>This year</h2>${S.expenses.map(e => `<div class="line"><span>${esc(e.category)}${e.vendor ? ', ' + esc(e.vendor) : ''}<br><span class="rs">${esc(fmtDate(e.spent_on))}${e.note ? ' · ' + esc(e.note) : ''}</span></span><b>${money(e.amount)}</b></div>`).join('') || '<p class="empty">None yet.</p>'}`;
   },
   async records() {
-    const log = await must(sb.from('change_log').select('*').order('at', { ascending: false }).limit(30));
+    const log = await must(sb.from('change_log').select('*').gte('at', LOG_FROM).order('at', { ascending: false }).limit(30));
     const onHand = S.items.filter(i => ON_HAND.includes(i.status));
     S.rec = await monthData();
     return `<div class="sum"><dl class="kv"><dt>Items on hand</dt><dd>${onHand.length}</dd><dt>Their all-in cost</dt><dd>${money(onHand.reduce((a, i) => a + num(i.all_in_cost), 0))}</dd>${(n => n ? `<dt>Cost not entered</dt><dd>${n} item${n > 1 ? 's' : ''}</dd>` : '')(onHand.filter(i => !costKnown(i)).length)}<dt>Their sticker prices</dt><dd>${money(onHand.reduce((a, i) => a + num(i.list_price), 0))}</dd></dl></div>
@@ -478,7 +478,7 @@ const V = {
     <h2>Full backup</h2><p class="rs">Everything, all years, in one Excel file.</p>
     <button class="btn alt" id="dlExcel">Download Excel now</button>
     <div class="sum"><dl class="kv"><dt>Backup email</dt><dd>${S.settings.backup_frequency === 'off' ? 'Off' : esc({ weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly' }[S.settings.backup_frequency])}</dd><dt>Sent to</dt><dd>${esc(S.settings.backup_email || 'not set')}</dd><dt>Last sent</dt><dd>${S.settings.last_backup_at ? esc(fmtDate(S.settings.last_backup_at.slice(0, 10))) : 'not yet'}</dd></dl><div class="rs">The backup goes out on Monday mornings when it’s due, as an Excel file. Download Excel gives you one any time.</div></div>
-    <h2>Latest changes</h2>${log.map(historyLine).join('')}`;
+    <h2>Latest changes</h2>${log.map(historyLine).join('') || '<div class="rs">No changes yet.</div>'}`;
   },
   settings() {
     const s = S.settings;
@@ -592,6 +592,8 @@ function computeList() {
 }
 function updateList() { const el = document.getElementById('lp'); if (!el) return; const c = computeList(); el.textContent = c.list == null ? '—' : money(c.list); document.getElementById('lpw').textContent = c.note; }
 
+// Changes before Karen got the app are the family's testing. The database keeps them; the app and backups don't show them.
+const LOG_FROM = '2026-12-25T18:00:00Z'; // same moment as LOG_FROM in scripts/backup_email.py
 function historyLine(l) {
   const when = new Date(l.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const n = l.new_values || {}, o = l.old_values || {};
@@ -1233,7 +1235,7 @@ function busy(fn) { return async e => { const b = e?.currentTarget; if (b?.datas
 
 async function downloadExcel() {
   const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
-  const [sales, expenses, log] = await Promise.all([fetchAll('sales'), fetchAll('expenses'), must(sb.from('change_log').select('at,table_name,action,row_id,old_values,new_values').order('at', { ascending: false }).limit(5000))]);
+  const [sales, expenses, log] = await Promise.all([fetchAll('sales'), fetchAll('expenses'), must(sb.from('change_log').select('at,table_name,action,row_id,old_values,new_values').gte('at', LOG_FROM).order('at', { ascending: false }).limit(5000))]);
   const byId = Object.fromEntries(S.items.map(i => [i.id, i]));
   const items = S.items.slice().sort((a, b) => a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true })).map(i => ({ LOC: i.location, 'INV#': i.tag_no, 'Pur.Date': i.purchase_date, Description: i.title + (i.description ? ', ' + i.description : ''), 'K Goods': costKnown(i) ? num(i.purchase_price) : NO_COST, Repair: num(i.repair_cost), SHIPPING: num(i.shipping_cost), 'All-in cost': costKnown(i) ? num(i.all_in_cost) : NO_COST, List: i.list_price, Status: STATUS[i.status], 'Needs tag': i.needs_tag ? 'Yes' : '', 'Out for repair': i.out_for_repair ? 'Yes' : '', Source: i.source, Notes: i.notes }));
   const sl = sales.map(s => ({ 'INV#': byId[s.item_id]?.tag_no, Description: byId[s.item_id]?.title, 'SOLD/DATE': s.sale_date, 'K Goods': costKnown(byId[s.item_id] || {}) ? num(byId[s.item_id].purchase_price) : NO_COST, Repair: num(byId[s.item_id]?.repair_cost), SHIPPING: num(byId[s.item_id]?.shipping_cost), 'Sold for $': num(s.sale_price), Comm: num(s.nb_fee) + num(s.extra_comm), 'CC CHARGE': num(s.card_fee), 'Net Check': num(s.net), 'Profit after all-in cost': costKnown(byId[s.item_id] || {}) ? Math.round((num(s.net) - num(byId[s.item_id].all_in_cost)) * 100) / 100 : NO_COST, Paid: s.paid ? 'Yes' : 'No', Buyer: s.buyer }));
@@ -1243,7 +1245,7 @@ async function downloadExcel() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(items), 'Items');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sl), 'Sales');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ex), 'Expenses');
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lg), 'Change log');
+  if (lg.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lg), 'Change log');
   XLSX.writeFile(wb, `Old Shit ${today()}.xlsx`);
 }
 
