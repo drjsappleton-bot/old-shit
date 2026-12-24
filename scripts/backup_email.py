@@ -19,6 +19,8 @@ URL = os.environ['SUPABASE_URL'].rstrip('/')
 KEY = os.environ['SUPABASE_SECRET_KEY']
 FORCE = os.environ.get('FORCE') == 'true'
 NO_COST = 'Cost not entered'
+# Changes before Karen got the app are the family's testing. The database keeps them; the app and backups don't show them.
+LOG_FROM = '2026-12-25T18:00:00Z'  # same moment as LOG_FROM in docs/app.js
 STATUS = {'in_stock': 'In stock', 'on_hold': 'On hold', 'sold_awaiting_payment': 'Sold, waiting on payment',
           'sold_paid': 'Sold and paid', 'returned': 'Returned', 'given_away': 'Given away',
           'kept_personally': 'Kept personally', 'broken_lost': 'Broken or lost'}
@@ -34,10 +36,10 @@ def api(path, method='GET', body=None):
         return json.loads(raw) if raw else None
 
 
-def fetch_all(table, order):
+def fetch_all(table, order, where=''):
     rows, step = [], 1000
     while True:
-        page = api(f'{table}?select=*&order={order}&offset={len(rows)}&limit={step}')
+        page = api(f'{table}?select=*{where}&order={order}&offset={len(rows)}&limit={step}')
         rows += page
         if len(page) < step:
             return rows
@@ -120,7 +122,7 @@ def send_backup(to, now, mark=True):
     sales = fetch_all('sales', 'sale_date')
     expenses = fetch_all('expenses', 'spent_on')
     checks = fetch_all('nb_checks', 'check_date')
-    log = fetch_all('change_log', 'at.desc')
+    log = fetch_all('change_log', 'at.desc', f'&at=gte.{LOG_FROM}')
     by_id = {i['id']: i for i in items}
 
     wb = Workbook()
@@ -143,9 +145,10 @@ def send_backup(to, now, mark=True):
                             'Paid to': e.get('vendor'), 'Note': e.get('note')} for e in expenses])
     sheet(wb, 'Checks', [{'Check #': c.get('check_no'), 'Date': c['check_date'], 'Amount': num(c['amount']),
                           'Note': c.get('note')} for c in checks])
-    sheet(wb, 'Change log', [{'When': l['at'], 'Table': l['table_name'], 'Action': l['action'], 'Record': l.get('row_id'),
-                              'Before': json.dumps(l['old_values']) if l.get('old_values') else '',
-                              'After': json.dumps(l['new_values']) if l.get('new_values') else ''} for l in log])
+    if log:
+        sheet(wb, 'Change log', [{'When': l['at'], 'Table': l['table_name'], 'Action': l['action'], 'Record': l.get('row_id'),
+                                  'Before': json.dumps(l['old_values']) if l.get('old_values') else '',
+                                  'After': json.dumps(l['new_values']) if l.get('new_values') else ''} for l in log])
     buf = io.BytesIO()
     wb.save(buf)
 
@@ -161,7 +164,8 @@ def send_backup(to, now, mark=True):
         f'Your Old Shit backup is attached as an Excel file.\n\n'
         f'Items on hand: {len(on_hand)}\n'
         f'Sales in {year}: {len(sold)}, ${sum(num(x["sale_price"]) for x in sold):,.2f}\n'
-        f'Changes recorded: {len(log)}\n\n'
+        + (f'Changes recorded: {len(log)}\n' if log else '') +
+        f'\n'
         f'Keep this email. It is a full copy of everything in the app as of today.\n')
     msg.add_attachment(buf.getvalue(), maintype='application',
                        subtype='vnd.openxmlformats-officedocument.spreadsheetml.sheet',
