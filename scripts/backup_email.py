@@ -111,7 +111,11 @@ def main():
     if not FORCE and not due(s, now):
         print(f"Not due yet ({s.get('backup_frequency')}). Nothing sent.")
         return
+    send_backup(to, now)
 
+
+def send_backup(to, now, mark=True):
+    """Build the workbook and email it. mark=False leaves the last-sent date alone (rehearsals)."""
     items = fetch_all('items', 'tag_no')
     sales = fetch_all('sales', 'sale_date')
     expenses = fetch_all('expenses', 'spent_on')
@@ -163,7 +167,8 @@ def main():
                        subtype='vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                        filename=f'Old Shit {stamp}.xlsx')
     send(msg)
-    api('settings?id=eq.1', 'PATCH', {'last_backup_at': now.isoformat()})
+    if mark:
+        api('settings?id=eq.1', 'PATCH', {'last_backup_at': now.isoformat()})
     print(f'Backup sent: {len(items)} items, {len(sales)} sales, {len(expenses)} expenses, {len(log)} log rows.')
 
 
