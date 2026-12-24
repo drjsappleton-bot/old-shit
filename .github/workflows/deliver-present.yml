@@ -1,0 +1,35 @@
+# "Deliver Karen's present": press Run workflow, once, on Christmas evening.
+#   deliver    emails her the install steps, points the backups at her, turns
+#              the how-to tips on and sends her first backup. Refuses to run
+#              before noon Central on Christmas Day, and never sends twice.
+#   rehearsal  sends the same two emails to Steve and changes nothing.
+# Nothing from the data, and no address, is printed: this repository is public.
+name: Deliver Karen's present
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to do
+        type: choice
+        options: [deliver, rehearsal]
+        default: deliver
+concurrency: deliver-present
+permissions:
+  contents: read
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet openpyxl==3.1.5
+      - name: Deliver
+        env:
+          SUPABASE_URL: https://lnbvgrlkyyxiahvnufku.supabase.co
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MODE: ${{ inputs.mode }}
+        run: python scripts/deliver_present.py
