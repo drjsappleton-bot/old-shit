@@ -77,6 +77,7 @@ const onHand = i => {
 };
 // A blank purchase price is stored as 0. It only counts as a real $0 when she typed the 0 herself (cost_is_zero, SQL 011).
 const costKnown = i => num(i.purchase_price) > 0 || i.cost_is_zero === true;
+const NO_COST = 'Cost not entered';
 const breakEven = i => Math.ceil(num(i.all_in_cost) / (1 - num(S.settings?.nb_fee_pct ?? 5) / 100));
 
 // ---------- feedback ----------
@@ -830,11 +831,11 @@ const after = {
       const out = document.getElementById('impOut'); out.innerHTML = '<p class="rs">Reading…</p>';
       const mod = await import('./import.js');
       const plan = await mod.readWorkbook(f, { prefixOf, items: S.items });
-      out.innerHTML = mod.previewHtml(plan, esc, money) + '<button class="btn" id="runImport">Import</button>';
+      out.innerHTML = mod.previewHtml(plan, esc, money) + `<label class="chk" style="grid-template-columns:minmax(0,1fr) auto"><span>Her workbook wins<br><span class="rs">Also takes places, flags, sticker prices and paid sales from the workbook. Leave this on for go-live. Turn it off once Karen is using the app, or it will undo her changes.</span></span><input type="checkbox" id="wbFirst" ${S.items.every(i => i.imported_from) ? 'checked' : ''}></label><button class="btn" id="runImport">Import</button>`;
       document.getElementById('runImport').onclick = busy(async () => {
         out.querySelector('#runImport').textContent = 'Importing…';
-        const res = await mod.runImport(plan, sb, must, S.items);
-        await loadAll(); out.innerHTML = `<div class="sum"><b>Done.</b> ${res.inserted} items added, ${res.updated} updated, ${res.sales} sales added.</div>` + mod.previewHtml(plan, esc, money, true);
+        const res = await mod.runImport(plan, sb, must, S.items, document.getElementById('wbFirst').checked);
+        await loadAll(); out.innerHTML = `<div class="sum"><b>Done.</b> ${res.inserted} items added, ${res.updated} updated, ${res.sales} sales added, ${res.salesUpdated} sales updated.</div>` + mod.previewHtml(plan, esc, money, true);
         snark('purchase', true);
       });
     });
@@ -1234,8 +1235,8 @@ async function downloadExcel() {
   const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
   const [sales, expenses, log] = await Promise.all([fetchAll('sales'), fetchAll('expenses'), must(sb.from('change_log').select('at,table_name,action,row_id,old_values,new_values').order('at', { ascending: false }).limit(5000))]);
   const byId = Object.fromEntries(S.items.map(i => [i.id, i]));
-  const items = S.items.slice().sort((a, b) => a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true })).map(i => ({ LOC: i.location, 'INV#': i.tag_no, 'Pur.Date': i.purchase_date, Description: i.title + (i.description ? ', ' + i.description : ''), 'K Goods': num(i.purchase_price), Repair: num(i.repair_cost), SHIPPING: num(i.shipping_cost), 'All-in cost': num(i.all_in_cost), List: i.list_price, Status: STATUS[i.status], 'Needs tag': i.needs_tag ? 'Yes' : '', 'Out for repair': i.out_for_repair ? 'Yes' : '', Source: i.source, Notes: i.notes }));
-  const sl = sales.map(s => ({ 'INV#': byId[s.item_id]?.tag_no, Description: byId[s.item_id]?.title, 'SOLD/DATE': s.sale_date, 'K Goods': num(byId[s.item_id]?.purchase_price), Repair: num(byId[s.item_id]?.repair_cost), SHIPPING: num(byId[s.item_id]?.shipping_cost), 'Sold for $': num(s.sale_price), Comm: num(s.nb_fee) + num(s.extra_comm), 'CC CHARGE': num(s.card_fee), 'Net Check': num(s.net), 'Profit after all-in cost': Math.round((num(s.net) - num(byId[s.item_id]?.all_in_cost)) * 100) / 100, Paid: s.paid ? 'Yes' : 'No', Buyer: s.buyer }));
+  const items = S.items.slice().sort((a, b) => a.tag_no.localeCompare(b.tag_no, undefined, { numeric: true })).map(i => ({ LOC: i.location, 'INV#': i.tag_no, 'Pur.Date': i.purchase_date, Description: i.title + (i.description ? ', ' + i.description : ''), 'K Goods': costKnown(i) ? num(i.purchase_price) : NO_COST, Repair: num(i.repair_cost), SHIPPING: num(i.shipping_cost), 'All-in cost': costKnown(i) ? num(i.all_in_cost) : NO_COST, List: i.list_price, Status: STATUS[i.status], 'Needs tag': i.needs_tag ? 'Yes' : '', 'Out for repair': i.out_for_repair ? 'Yes' : '', Source: i.source, Notes: i.notes }));
+  const sl = sales.map(s => ({ 'INV#': byId[s.item_id]?.tag_no, Description: byId[s.item_id]?.title, 'SOLD/DATE': s.sale_date, 'K Goods': costKnown(byId[s.item_id] || {}) ? num(byId[s.item_id].purchase_price) : NO_COST, Repair: num(byId[s.item_id]?.repair_cost), SHIPPING: num(byId[s.item_id]?.shipping_cost), 'Sold for $': num(s.sale_price), Comm: num(s.nb_fee) + num(s.extra_comm), 'CC CHARGE': num(s.card_fee), 'Net Check': num(s.net), 'Profit after all-in cost': costKnown(byId[s.item_id] || {}) ? Math.round((num(s.net) - num(byId[s.item_id].all_in_cost)) * 100) / 100 : NO_COST, Paid: s.paid ? 'Yes' : 'No', Buyer: s.buyer }));
   const ex = expenses.map(e => ({ Date: e.spent_on, Category: e.category, Amount: num(e.amount), 'Paid to': e.vendor, Note: e.note }));
   const lg = log.map(l => ({ When: l.at, Table: l.table_name, Action: l.action, Record: l.row_id, Before: l.old_values ? JSON.stringify(l.old_values) : '', After: l.new_values ? JSON.stringify(l.new_values) : '' }));
   const wb = XLSX.utils.book_new();

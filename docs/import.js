@@ -5,6 +5,8 @@ const HOARD = 'Karen’s Hoard';
 const REPAIRERS = { FEGEN: 'Fegen', FEGANS: 'Fegen', FEGAN: 'Fegen', FEGN: 'Fegen', ALBERT: 'Albert', TONY: 'Tony', MICHAEL: 'Michael', 'DEBRIS RAY': 'Debris Ray' };
 const KNOWN = new Set([HOARD, 'Nick Brock', 'Storage', 'eBay', ...Object.values(REPAIRERS)]);
 
+const ON_HAND = ['in_stock', 'on_hold', 'sold_awaiting_payment'];
+
 const isDate = v => v instanceof Date && !isNaN(v);
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 function parseDate(v) {
@@ -40,8 +42,12 @@ export async function readWorkbook(file, { prefixOf, items }) {
   const X = await import(XLSX_URL);
   const wb = X.read(await file.arrayBuffer(), { cellDates: true, cellStyles: true });
   const pick = re => wb.SheetNames.filter(n => re.test(n));
-  const activeName = pick(/^\s*\d+\.\d+\.\d+\s+ACTIVE\s+20\d\d\s*$/i)[0] || pick(/ACTIVE\s+20\d\d/i)[0];
-  const soldName = pick(/^\s*SOLD\s+20\d\d\s*$/i)[0];
+  // If she has started a newer tab, use it: "12.20.26 ACTIVE 2026" beats "10.12.26 ACTIVE 2026".
+  const tabDate = n => { const [, m, d, y] = n.match(/(\d+)\.(\d+)\.(\d+)/); return (y % 100) * 10000 + m * 100 + +d; };
+  const tabYear = n => +n.match(/20\d\d/)[0];
+  const actives = pick(/^\s*\d+\.\d+\.\d+\s+ACTIVE\s+20\d\d\s*$/i).sort((a, b) => tabDate(b) - tabDate(a));
+  const activeName = actives[0] || pick(/ACTIVE\s+20\d\d/i)[0];
+  const soldName = pick(/^\s*SOLD\s+20\d\d\s*$/i).sort((a, b) => tabYear(b) - tabYear(a))[0];
   const plan = { activeName, soldName, items: [], sales: [], exceptions: [], skipped: 0 };
   if (!activeName || !soldName) { plan.exceptions.push({ tag: '-', issue: `Could not find the tabs. Found: ${wb.SheetNames.slice(0, 12).join(', ')}` }); return plan; }
   const seen = new Map();
@@ -101,7 +107,12 @@ export async function readWorkbook(file, { prefixOf, items }) {
     const ws = wb.Sheets[name];
     const rows = X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
     rows.forEach((r, k) => {
-      const res = rowToItem(r, k, name, ws, sold); if (!res) return;
+      const res = rowToItem(r, k, name, ws, sold);
+      if (!res) {
+        // A row with a description and money on it but no usable tag number is a real item she would miss.
+        if (k > 1 && /[a-z]{3}/i.test(r[4]) && (typeof r[6] === 'number' || typeof r[9] === 'number')) { plan.exceptions.unshift({ tag: String(r[1] ?? '').trim() || '-', issue: `${name} row ${k + 1} not imported, no usable tag number: ${title(r[4])}` }); plan.skipped++; }
+        return;
+      }
       const { item, sale, issues } = res;
       const prev = seen.get(item.tag_no);
       if (prev) { plan.exceptions.push({ tag: item.tag_no, issue: `also on ${item.imported_from}; kept ${prev}, skipped this row` }); plan.skipped++; return; }
@@ -113,11 +124,14 @@ export async function readWorkbook(file, { prefixOf, items }) {
       plan.items.push(item); if (sale) plan.sales.push(sale);
     });
   }
+  // Still on hand in the app, but no longer anywhere in her workbook. The import leaves these alone.
+  for (const i of items) if (i.imported_from && ON_HAND.includes(i.status) && !seen.has(i.tag_no.toUpperCase()))
+    plan.exceptions.unshift({ tag: i.tag_no, issue: 'in the app from her earlier workbook, but not in this one; left as it is, check it' });
   return plan;
 }
 
 export function previewHtml(plan, esc, money, done = false) {
-  const onHand = plan.items.filter(i => ['in_stock', 'on_hold', 'sold_awaiting_payment'].includes(i.status));
+  const onHand = plan.items.filter(i => ON_HAND.includes(i.status));
   const s2026 = plan.sales.filter(s => s.sale_date.startsWith('2026'));
   return `<div class="sum"><dl class="kv">
     <dt>Tabs read</dt><dd>${esc(plan.activeName || '?')}, ${esc(plan.soldName || '?')}</dd>
@@ -130,21 +144,41 @@ export function previewHtml(plan, esc, money, done = false) {
     <div class="scroll"><table class="x"><tr><th>Tag</th><th>Issue</th></tr>${plan.exceptions.map(e => `<tr><td>${esc(e.tag)}</td><td>${esc(e.issue)}</td></tr>`).join('')}</table></div>`;
 }
 
-export async function runImport(plan, sb, must, current) {
+// What her workbook says about place, flags and sticker price, for an item already in the app.
+// Place and flags count only if she changed that row's cells since the last import.
+function workbookWins(item, cur) {
+  const was = cur.import_raw || {}, now = item.import_raw, same = k => String(was[k] ?? '') === String(now[k] ?? '');
+  const out = {};
+  if (Number(item.list_price ?? -1) !== Number(cur.list_price ?? -1)) Object.assign(out, { list_price: item.list_price, price_mode: 'imported' });
+  if (!same('loc')) out.location = item.location;
+  if (!same('loc') || !same('memo') || !same('fill')) Object.assign(out, { needs_tag: item.needs_tag, out_for_repair: item.out_for_repair });
+  return out;
+}
+
+// workbookFirst (the go-live import): her workbook also decides place, flags, sticker price and
+// the details of sales imported before. Without it, those stay as they are in the app.
+export async function runImport(plan, sb, must, current, workbookFirst = false) {
   const byTag = new Map(current.map(i => [i.tag_no.toUpperCase(), i]));
   const fresh = plan.items.filter(i => !byTag.has(i.tag_no)), again = plan.items.filter(i => byTag.has(i.tag_no));
-  let inserted = 0, updated = 0, sales = 0;
+  let inserted = 0, updated = 0, sales = 0, salesUpdated = 0;
   for (let k = 0; k < fresh.length; k += 200) { const rows = await must(sb.from('items').insert(fresh.slice(k, k + 200)).select('id,tag_no')); rows.forEach(r => byTag.set(r.tag_no.toUpperCase(), r)); inserted += rows.length; }
-  for (const i of again) {
+  // A few at a time, so hundreds of items take seconds rather than minutes.
+  for (let k = 0; k < again.length; k += 8) await Promise.all(again.slice(k, k + 8).map(async i => {
     const cur = byTag.get(i.tag_no);
     // Keep what she has changed in the app (location, flags, list price) and refresh the workbook facts.
     const { location, needs_tag, out_for_repair, list_price, price_mode, ...facts } = i;
-    await must(sb.from('items').update(facts).eq('id', cur.id)); updated++;
-  }
+    await must(sb.from('items').update(workbookFirst ? { ...facts, ...workbookWins(i, cur) } : facts).eq('id', cur.id)); updated++;
+  }));
   const ids = plan.sales.map(s => byTag.get(s.tag)?.id).filter(Boolean);
-  const have = new Set();
-  for (let k = 0; k < ids.length; k += 200) (await must(sb.from('sales').select('item_id').in('item_id', ids.slice(k, k + 200)))).forEach(r => have.add(r.item_id));
-  const rows = plan.sales.map(({ tag, ...s }) => ({ ...s, item_id: byTag.get(tag)?.id })).filter(s => s.item_id && !have.has(s.item_id));
+  const have = new Map();
+  for (let k = 0; k < ids.length; k += 200) (await must(sb.from('sales').select('id,item_id,imported_from,check_id').in('item_id', ids.slice(k, k + 200)))).forEach(r => have.set(r.item_id, r));
+  const all = plan.sales.map(({ tag, ...s }) => ({ ...s, item_id: byTag.get(tag)?.id })).filter(s => s.item_id);
+  const rows = all.filter(s => !have.has(s.item_id));
   for (let k = 0; k < rows.length; k += 200) { await must(sb.from('sales').insert(rows.slice(k, k + 200))); sales += Math.min(200, rows.length - k); }
-  return { inserted, updated, sales };
+  // A sale that was waiting on payment last time may be paid now. Sales entered in the app, or closed out against a check, are left alone.
+  if (workbookFirst) for (const s of all) {
+    const old = have.get(s.item_id); if (!old || !old.imported_from || old.check_id) continue;
+    await must(sb.from('sales').update(s).eq('id', old.id)); salesUpdated++;
+  }
+  return { inserted, updated, sales, salesUpdated };
 }

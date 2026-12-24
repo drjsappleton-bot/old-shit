@@ -18,6 +18,7 @@ from openpyxl import Workbook
 URL = os.environ['SUPABASE_URL'].rstrip('/')
 KEY = os.environ['SUPABASE_SECRET_KEY']
 FORCE = os.environ.get('FORCE') == 'true'
+NO_COST = 'Cost not entered'
 STATUS = {'in_stock': 'In stock', 'on_hold': 'On hold', 'sold_awaiting_payment': 'Sold, waiting on payment',
           'sold_paid': 'Sold and paid', 'returned': 'Returned', 'given_away': 'Given away',
           'kept_personally': 'Kept personally', 'broken_lost': 'Broken or lost'}
@@ -47,6 +48,11 @@ def num(v):
         return float(v or 0)
     except (TypeError, ValueError):
         return 0.0
+
+
+def cost_known(i):
+    """A blank cost is stored as 0. It is a real $0 only when she typed the 0 herself (supabase/011)."""
+    return num(i.get('purchase_price')) > 0 or i.get('cost_is_zero') is True
 
 
 def due(s, now):
@@ -118,15 +124,16 @@ def main():
     sheet(wb, 'Items', [{
         'LOC': i['location'], 'INV#': i['tag_no'], 'Pur.Date': i.get('purchase_date'),
         'Description': i['title'] + (', ' + i['description'] if i.get('description') else ''),
-        'K Goods': num(i.get('purchase_price')), 'Repair': num(i.get('repair_cost')), 'SHIPPING': num(i.get('shipping_cost')),
-        'All-in cost': num(i.get('all_in_cost')), 'List': i.get('list_price'), 'Status': STATUS.get(i['status'], i['status']),
+        'K Goods': num(i.get('purchase_price')) if cost_known(i) else NO_COST, 'Repair': num(i.get('repair_cost')), 'SHIPPING': num(i.get('shipping_cost')),
+        'All-in cost': num(i.get('all_in_cost')) if cost_known(i) else NO_COST, 'List': i.get('list_price'), 'Status': STATUS.get(i['status'], i['status']),
         'Needs tag': 'Yes' if i.get('needs_tag') else '', 'Out for repair': 'Yes' if i.get('out_for_repair') else '',
         'Source': i.get('source'), 'Notes': i.get('notes')} for i in items])
     sheet(wb, 'Sales', [{
         'INV#': by_id.get(x['item_id'], {}).get('tag_no'), 'Description': by_id.get(x['item_id'], {}).get('title'),
         'SOLD/DATE': x['sale_date'], 'Sold for $': num(x['sale_price']), 'Comm': num(x.get('nb_fee')) + num(x.get('extra_comm')),
         'CC CHARGE': num(x.get('card_fee')), 'Net Check': num(x.get('net')),
-        'Profit after all-in cost': round(num(x.get('net')) - num(by_id.get(x['item_id'], {}).get('all_in_cost')), 2),
+        'Profit after all-in cost': round(num(x.get('net')) - num(by_id[x['item_id']].get('all_in_cost')), 2)
+        if cost_known(by_id.get(x['item_id'], {})) else NO_COST,
         'Paid': 'Yes' if x.get('paid') else 'No', 'Buyer': x.get('buyer')} for x in sales])
     sheet(wb, 'Expenses', [{'Date': e['spent_on'], 'Category': e['category'], 'Amount': num(e['amount']),
                             'Paid to': e.get('vendor'), 'Note': e.get('note')} for e in expenses])
