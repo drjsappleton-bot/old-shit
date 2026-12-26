@@ -1463,9 +1463,11 @@ async function taxPictures(year) {
   const nameOf = (folder, base, path) => { const ext = path.split('.').pop(); let n = `${folder}/${base}.${ext}`, k = 2; while (used.has(n)) n = `${folder}/${base} (${k++}).${ext}`; used.add(n); return n; };
   for (const p of photos) {
     const i = byId[p.item_id]; if (!i || i.status === 'deleted') continue;
+    // Her local day, not UTC, so one added on the evening of Dec 31 stays in that year.
+    const added = p.created_at ? localDay(new Date(p.created_at)) : '';
     // Repair invoices go by the day they were added; purchase receipts by the purchase date.
-    if (isInvoice(p.path)) { if (inY(p.created_at)) want.push({ path: p.path, name: nameOf('Repair invoices', clean(`${p.created_at.slice(0, 10)} ${i.tag_no} ${i.title}`), p.path) }); continue; }
-    if (!(inY(i.purchase_date) || (!i.purchase_date && inY(p.created_at)))) continue;
+    if (isInvoice(p.path)) { if (inY(added)) want.push({ path: p.path, name: nameOf('Repair invoices', clean(`${added} ${i.tag_no} ${i.title}`), p.path) }); continue; }
+    if (!(inY(i.purchase_date) || (!i.purchase_date && inY(added)))) continue;
     want.push({ path: p.path, name: nameOf('Purchase receipts', clean(`${i.purchase_date || 'no date'} ${i.tag_no} ${i.title}`), p.path) });
   }
   for (const c of checks) if (c.photo_path && inY(c.check_date)) want.push({ path: c.photo_path, name: nameOf('Nick Brock check stubs', clean(`${c.check_date} check ${c.check_no || ''} ${money(c.amount)}`), c.photo_path) });
