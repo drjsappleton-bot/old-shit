@@ -52,7 +52,7 @@ const SCREENS = {
 const LISTS = ['find', 'search', 'sell'];
 
 // ---------- state ----------
-const S = { view: 'home', q: '', filter: '', cat: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, receipts: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: [] };
+const S = { view: 'home', q: '', filter: '', cat: '', showSold: false, item: null, items: [], places: [], categories: [], settings: null, role: null, photos: {}, receipts: {}, invoices: {}, urls: {}, sales: [], expenses: [], checks: [], newPhoto: null, priceMode: 'default', check: { ticked: {}, fees: {} }, stub: null, tagQueue: [] };
 
 // Uncategorized is always offered; its row is made the first time it is used.
 const UNCAT = { prefix: 'U', name: 'Uncategorized' };
@@ -148,7 +148,7 @@ async function loadAll() {
   Object.assign(S, { settings, categories, places, items: items.filter(i => i.status !== 'deleted') });
   S.loadedAt = Date.now();
   S.role = me[0]?.role || null;
-  S.photos = {}; S.receipts = {}; S.photoInfo = {}; for (const p of photos) { ((p.kind === 'receipt' ? S.receipts : S.photos)[p.item_id] ||= []).push(p.path); S.photoInfo[p.path] = p; }
+  S.photos = {}; S.receipts = {}; S.invoices = {}; S.photoInfo = {}; for (const p of photos) { ((isInvoice(p.path) ? S.invoices : p.kind === 'receipt' ? S.receipts : S.photos)[p.item_id] ||= []).push(p.path); S.photoInfo[p.path] = p; }
 }
 async function fetchAll(table, select = '*') {
   const out = []; for (let from = 0; ; from += 1000) {
@@ -235,13 +235,16 @@ async function takenAt(file) {
 }
 const origName = f => f.name && !/^image\.(jpe?g|png|heic)$/i.test(f.name) ? f.name : null;
 // A receipt can be a picture (made smaller, like photos) or a PDF (kept as is).
-async function addReceipt(itemId, file) {
-  const pdf = file.type === 'application/pdf';
-  const path = `receipts/${itemId}/${crypto.randomUUID()}.${pdf ? 'pdf' : 'jpg'}`;
+// Repair invoices are stored as receipts too; "repair-" in the file name tells them apart.
+const INVOICE_OK = '✓ Invoice added. Pick again to change it.';
+const isInvoice = path => /^receipts\/[^/]+\/repair-/.test(path || '');
+async function addReceipt(itemId, file, repair = false) {
+  const pdf = file.type === 'application/pdf', list = repair ? S.invoices : S.receipts;
+  const path = `receipts/${itemId}/${repair ? 'repair-' : ''}${crypto.randomUUID()}.${pdf ? 'pdf' : 'jpg'}`;
   const taken_at = pdf ? null : await takenAt(file);
   await must(sb.storage.from('photos').upload(path, pdf ? file : await resize(file, 2400), { contentType: pdf ? 'application/pdf' : 'image/jpeg' }));
-  const row = await must(sb.from('photos').insert({ item_id: itemId, path, kind: 'receipt', sort: (S.receipts[itemId] || []).length, taken_at, orig_name: origName(file) }).select().single());
-  (S.receipts[itemId] ||= []).push(path); S.photoInfo[path] = row;
+  const row = await must(sb.from('photos').insert({ item_id: itemId, path, kind: 'receipt', sort: (list[itemId] || []).length, taken_at, orig_name: origName(file) }).select().single());
+  (list[itemId] ||= []).push(path); S.photoInfo[path] = row;
 }
 // Item photos go under items/, each with a small copy for lists.
 async function addPhoto(itemId, file) {
@@ -340,11 +343,12 @@ const V = {
   sell() { return `<p class="lead">Which item sold? Search for it, then tap it.</p>` + listPage(); },
   async item() {
     const i = itemById(S.item); if (!i) return go('find');
-    const paths = S.photos[i.id] || [], rcpts = S.receipts[i.id] || []; await signed([...paths, ...rcpts]);
+    const paths = S.photos[i.id] || [], rcpts = S.receipts[i.id] || [], invs = S.invoices[i.id] || []; await signed([...paths, ...rcpts, ...invs]);
     const [repairs, log] = await Promise.all([
       must(sb.from('repairs').select('*').eq('item_id', i.id).order('sent_date', { ascending: false })),
       must(sb.from('change_log').select('*').gte('at', LOG_FROM).or(`row_id.eq.${i.id},new_values->>item_id.eq.${i.id}`).order('at', { ascending: false }).limit(50))
     ]);
+    const pics = (list, name) => `<div class="rcpts">${list.map((p, k) => p.endsWith('.pdf') ? `<a class="btn alt" href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener">📄 ${name} ${list.length > 1 ? k + 1 : ''} (PDF)</a>` : `<a href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener"><img src="${esc(S.urls[p] || '')}" alt="${name} ${k + 1} for ${esc(i.tag_no)}"></a>`).join('')}</div>`;
     const open = repairs.find(r => !r.returned_date);
     S.openRepair = open || null;
     return `
@@ -356,11 +360,12 @@ const V = {
     ${i.description ? `<p style="margin:12px 0">${esc(i.description)}</p>` : ''}
     <dl class="kv"><dt>Purchase price</dt><dd>${costKnown(i) ? money(i.purchase_price) : 'Not entered'}</dd><dt>Repair</dt><dd>${money(i.repair_cost)}</dd><dt>Shipping</dt><dd>${money(i.shipping_cost)}</dd><dt>Bought</dt><dd>${esc(fmtDate(i.purchase_date)) || '—'}</dd>${onHand(i) === 'undefined' ? `<dt>On hand</dt><dd><button class="linkb" data-setdate="${i.id}">undefined · set the purchase date</button></dd>` : onHand(i) ? `<dt>On hand</dt><dd>${onHand(i)}</dd>` : ''}<dt>Source</dt><dd>${esc(i.source || '—')}</dd><dt>Where</dt><dd>${esc(i.location)}</dd><dt>Status</dt><dd>${esc(STATUS[i.status])}</dd></dl>
     <div class="btns"><button class="btn alt" id="printTag">Price tag</button>${i.needs_tag ? `<button class="btn alt" id="tagDone">Tag is made</button>` : '<span></span>'}</div>
-    ${open ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair with ${esc(open.repairer)}</b><dl class="kv"><dt>Sent</dt><dd>${esc(fmtDate(open.sent_date))}</dd><dt>Estimate</dt><dd>${open.estimate != null ? money(open.estimate) : 'Not known'}</dd>${open.work ? `<dt>Work</dt><dd>${esc(open.work)}</dd>` : ''}</dl><button class="btn" data-go="back">Back from repair</button></div>`
-      : (i.out_for_repair ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair${repairAt(i) ? ' with ' + esc(repairAt(i)) : ''}</b><button class="btn" style="margin-top:10px" data-go="back">Back from repair</button></div>` : '') + (ON_HAND.includes(i.status) ? `<div class="btns"><button class="btn alt" data-go="move">Move</button><button class="btn alt" data-go="send">Send for repair</button></div>` : '')}
+    ${open ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair with ${esc(open.repairer)}</b><dl class="kv"><dt>Sent</dt><dd>${esc(fmtDate(open.sent_date))}</dd><dt>Estimate</dt><dd>${open.estimate != null ? money(open.estimate) : 'Not known'}</dd>${open.work ? `<dt>Work</dt><dd>${esc(open.work)}</dd>` : ''}</dl><button class="btn" id="backRep">Back from repair</button></div>`
+      : (i.out_for_repair ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair${repairAt(i) ? ' with ' + esc(repairAt(i)) : ''}</b><button class="btn" style="margin-top:10px" id="backRep">Back from repair</button></div>` : '') + (ON_HAND.includes(i.status) ? `<div class="btns"><button class="btn alt" data-go="move">Move</button><button class="btn alt" data-go="send">Send for repair</button></div>` : '')}
     <div class="btns"><button class="btn alt" data-go="edit">Edit</button>${['in_stock', 'on_hold'].includes(i.status) ? `<button class="btn" data-go="sold">Mark sold</button>` : '<span></span>'}</div>
-    <h2>Purchase receipt</h2>${rcpts.length ? `<div class="rcpts">${rcpts.map((p, k) => p.endsWith('.pdf') ? `<a class="btn alt" href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener">📄 Purchase receipt ${rcpts.length > 1 ? k + 1 : ''} (PDF)</a>` : `<a href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener"><img src="${esc(S.urls[p] || '')}" alt="Purchase receipt ${k + 1} for ${esc(i.tag_no)}"></a>`).join('')}</div><p class="rs">Tap a receipt to see it full size.</p>` : '<p class="rs">No receipt yet.</p>'}
+    <h2>Purchase receipt</h2>${rcpts.length ? `${pics(rcpts, 'Purchase receipt')}<p class="rs">Tap a receipt to see it full size.</p>` : '<p class="rs">No receipt yet.</p>'}
     <label class="btn alt" style="display:grid;place-items:center;margin-top:8px" for="addRcpt">🧾 ${rcpts.length ? 'Add another purchase receipt' : 'Add purchase receipt'}<input id="addRcpt" type="file" accept="image/*,application/pdf" hidden></label>
+    ${invs.length ? `<h2>Repair invoice${invs.length > 1 ? 's' : ''}</h2>${pics(invs, 'Repair invoice')}` : ''}
     ${realNotes(i) ? `<h2>Notes</h2><div class="rs" style="white-space:pre-wrap">${esc(realNotes(i))}</div>` : ''}
     <h2>History</h2>${log.map(historyLine).join('') || '<div class="rs">No changes yet.</div>'}
     <div class="away"><button class="btn alt danger" id="delItem">🗑 Delete item</button></div>`;
@@ -399,11 +404,14 @@ const V = {
   back() {
     const i = itemById(S.item), r = S.openRepair; if (!r && !i.out_for_repair) return go('item');
     // Items marked out for repair in her old workbook have no repair record, so who has it is a best guess and there is no estimate.
-    const who = r ? r.repairer : repairAt(i), est = r?.estimate;
+    const who = r ? r.repairer : repairAt(i), est = r?.estimate, upd = S.backCharges;
     const pl = S.places.filter(p => p.kind === 'place' && p.active && p.name !== STEVES);
     return `<div class="rs">${esc(i.tag_no)} · back from ${who ? esc(who) : 'repair'}</div>
-    <div class="two"><div class="field"><label for="bc">Final repair cost $</label><input id="bc" inputmode="decimal" value="${est ?? ''}"></div>${r ? `<div class="field"><label for="bd">Date back</label><input id="bd" type="date" value="${today()}"></div>` : ''}</div>
-    ${r ? '' : `<p class="rs">${num(i.repair_cost) > 0 ? `${money(i.repair_cost)} of repair cost is already on this item. Leave the cost blank if that covers it.` : 'Leave the cost blank if there is nothing to add.'}</p>`}
+    ${upd ? `<label class="btn" style="display:grid;place-items:center;margin:10px 0 0" for="binvCam">📷 Snap a photo of the invoice<input id="binvCam" type="file" accept="image/*" capture="environment" hidden></label>
+    <label class="btn alt" style="display:grid;place-items:center;margin-top:8px" for="binvFile">📎 Upload a picture or PDF<input id="binvFile" type="file" accept="image/*,application/pdf" hidden></label>
+    <p class="rs" id="binvOk">${S.newInvoice ? INVOICE_OK : 'Use Upload if it was scanned or came by email.'}</p>
+    <div class="field"><label for="bc">${r ? 'Final repair cost $' : num(i.repair_cost) > 0 ? `Extra repair charges $ (${money(i.repair_cost)} is already there)` : 'Final repair cost $'}</label><input id="bc" inputmode="decimal" value="${est ?? ''}"></div>` : ''}
+    ${r ? `<div class="field"><label for="bd">Date back</label><input id="bd" type="date" value="${today()}"></div>` : ''}
     <div class="field"><label for="bw">Where it goes now</label><select id="bw">${pl.map(p => `<option ${p.name === i.location ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
     <div class="sum"><dl class="kv"><dt>Repair so far</dt><dd>${money(i.repair_cost)}</dd><dt>This repair</dt><dd id="bthis">${money(num(est))}</dd><dt class="total">All-in cost after</dt><dd class="total" id="ball">${money(num(i.all_in_cost) + num(est))}</dd></dl></div>
     <button class="btn" id="doBack">Back from repair</button>`;
@@ -605,7 +613,7 @@ function historyLine(l) {
   else if (l.table_name === 'moves') what = `Moved ${esc(n.from_location || '')} → ${esc(n.to_location)}`;
   else if (l.table_name === 'repairs') what = l.action === 'INSERT' ? `Sent for repair to ${esc(n.repairer)}${n.estimate != null ? ', estimate ' + money(n.estimate) : ''}` : n.returned_date && !o.returned_date ? `Back from ${esc(n.repairer)}, cost ${money(n.final_cost)}` : 'Repair updated';
   else if (l.table_name === 'sales') what = l.action === 'INSERT' ? `Sold for ${money(n.sale_price)}` : diff(o, n, 'Sale');
-  else if (l.table_name === 'photos') what = l.new_values?.kind === 'receipt' ? 'Purchase receipt added' : 'Photo added';
+  else if (l.table_name === 'photos') what = isInvoice(n.path) ? 'Repair invoice added' : l.new_values?.kind === 'receipt' ? 'Purchase receipt added' : 'Photo added';
   else if (l.action === 'INSERT') what = `${esc(l.table_name)} added${n.tag_no ? ': ' + esc(n.tag_no) : ''}`;
   else what = diff(o, n, n.tag_no || l.table_name);
   return `<div class="log"><b>${what}</b><br>${esc(when)}</div>`;
@@ -686,9 +694,14 @@ const after = {
   },
   back() {
     const i = itemById(S.item), r = S.openRepair;
-    document.getElementById('bc').oninput = () => { const c = num(val('bc')); document.getElementById('bthis').textContent = money(c); document.getElementById('ball').textContent = money(num(i.all_in_cost) + c); };
+    const bc = document.getElementById('bc');
+    for (const id of ['binvCam', 'binvFile']) { const f = document.getElementById(id); if (f) f.onchange = () => { if (!f.files[0]) return; S.newInvoice = f.files[0]; document.getElementById('binvOk').textContent = INVOICE_OK; }; }
+    if (bc) bc.oninput = () => { const c = num(val('bc')); document.getElementById('bthis').textContent = money(c); document.getElementById('ball').textContent = money(num(i.all_in_cost) + c); };
     document.getElementById('doBack').onclick = busy(async () => {
-      const c = num(val('bc')), to = val('bw');
+      // No charges to update: the estimate, if there was one, is the final cost.
+      if (bc && bc.value.trim() === '') return toast('Type the repair charge first.');
+      const c = num(bc ? bc.value : r?.estimate), to = val('bw');
+      if (S.newInvoice) { toast('Uploading invoice…'); await addReceipt(i.id, S.newInvoice, true); S.newInvoice = null; }
       if (r) await must(sb.from('repairs').update({ returned_date: val('bd') || today(), final_cost: c }).eq('id', r.id));
       await must(sb.from('items').update({ repair_cost: num(i.repair_cost) + c, out_for_repair: false, location: to }).eq('id', i.id));
       await refreshItem(i.id); toast('Back from repair.'); snark('repair'); go('item');
@@ -696,6 +709,12 @@ const after = {
   },
   item() {
     const i = itemById(S.item);
+    const br = document.getElementById('backRep'); if (br) br.onclick = busy(async () => {
+      const est = S.openRepair?.estimate, soFar = num(i.repair_cost);
+      S.newInvoice = null;
+      S.backCharges = await askBox('Do the repair charges need updating?', est != null ? `The estimate was ${money(est)}.` : soFar > 0 ? `Repair charges on this item so far: ${money(soFar)}.` : 'No repair charges are on this item yet.', 'Yes, update the charges', est != null ? `No, ${money(est)} is right` : 'No, leave them as they are');
+      go('back');
+    });
     document.getElementById('morePh').onchange = busy(async e => { const f = e.target.files[0]; if (!f) return; toast('Uploading photo…'); await addPhoto(i.id, f); toast('Photo added.'); render(); });
     document.getElementById('addRcpt').onchange = busy(async e => { const f = e.target.files[0]; if (!f) return; toast('Uploading purchase receipt…'); await addReceipt(i.id, f); toast('Purchase receipt saved.'); render(); });
     document.getElementById('printTag').onclick = () => { S.tagQueue = [i.id]; go('tags'); };
@@ -1444,6 +1463,8 @@ async function taxPictures(year) {
   const nameOf = (folder, base, path) => { const ext = path.split('.').pop(); let n = `${folder}/${base}.${ext}`, k = 2; while (used.has(n)) n = `${folder}/${base} (${k++}).${ext}`; used.add(n); return n; };
   for (const p of photos) {
     const i = byId[p.item_id]; if (!i || i.status === 'deleted') continue;
+    // Repair invoices go by the day they were added; purchase receipts by the purchase date.
+    if (isInvoice(p.path)) { if (inY(p.created_at)) want.push({ path: p.path, name: nameOf('Repair invoices', clean(`${p.created_at.slice(0, 10)} ${i.tag_no} ${i.title}`), p.path) }); continue; }
     if (!(inY(i.purchase_date) || (!i.purchase_date && inY(p.created_at)))) continue;
     want.push({ path: p.path, name: nameOf('Purchase receipts', clean(`${i.purchase_date || 'no date'} ${i.tag_no} ${i.title}`), p.path) });
   }
