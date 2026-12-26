@@ -44,7 +44,7 @@ const HOME_TILES = [
 // Banner title and color for each screen.
 const SCREENS = {
   home: ['Home', 'home'], find: ['Inventory', 'find'], search: ['Find item', 'search'], sell: ['Something sold', 'sell'], sold: ['Mark sold', 'sell'],
-  item: ['Item', 'find'], edit: ['Edit item', 'find'], move: ['Move item', 'find'], send: ['Send for repair', 'find'], back: ['Mark repaired', 'find'],
+  item: ['Item', 'find'], edit: ['Edit item', 'find'], move: ['Move item', 'find'], send: ['Send for repair', 'find'], back: ['Back from repair', 'find'],
   add: ['Add item', 'add'], checks: ['Payments', 'checks'], expenses: ['Expenses', 'expenses'], tags: ['Price tags', 'tags'], canva: ['Canva test', 'tags'],
   records: ['Records', 'records'], settings: ['Settings', 'settings'], import: ['Import workbook', 'settings']
 };
@@ -356,8 +356,8 @@ const V = {
     ${i.description ? `<p style="margin:12px 0">${esc(i.description)}</p>` : ''}
     <dl class="kv"><dt>Purchase price</dt><dd>${costKnown(i) ? money(i.purchase_price) : 'Not entered'}</dd><dt>Repair</dt><dd>${money(i.repair_cost)}</dd><dt>Shipping</dt><dd>${money(i.shipping_cost)}</dd><dt>Bought</dt><dd>${esc(fmtDate(i.purchase_date)) || '—'}</dd>${onHand(i) === 'undefined' ? `<dt>On hand</dt><dd><button class="linkb" data-setdate="${i.id}">undefined · set the purchase date</button></dd>` : onHand(i) ? `<dt>On hand</dt><dd>${onHand(i)}</dd>` : ''}<dt>Source</dt><dd>${esc(i.source || '—')}</dd><dt>Where</dt><dd>${esc(i.location)}</dd><dt>Status</dt><dd>${esc(STATUS[i.status])}</dd></dl>
     <div class="btns"><button class="btn alt" id="printTag">Price tag</button>${i.needs_tag ? `<button class="btn alt" id="tagDone">Tag is made</button>` : '<span></span>'}</div>
-    ${open ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair with ${esc(open.repairer)}</b><dl class="kv"><dt>Sent</dt><dd>${esc(fmtDate(open.sent_date))}</dd><dt>Estimate</dt><dd>${open.estimate != null ? money(open.estimate) : 'Not known'}</dd>${open.work ? `<dt>Work</dt><dd>${esc(open.work)}</dd>` : ''}</dl><button class="btn" data-go="back">Mark repaired</button></div>`
-      : ON_HAND.includes(i.status) ? `<div class="btns"><button class="btn alt" data-go="move">Move</button><button class="btn alt" data-go="send">Send for repair</button></div>` : ''}
+    ${open ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair with ${esc(open.repairer)}</b><dl class="kv"><dt>Sent</dt><dd>${esc(fmtDate(open.sent_date))}</dd><dt>Estimate</dt><dd>${open.estimate != null ? money(open.estimate) : 'Not known'}</dd>${open.work ? `<dt>Work</dt><dd>${esc(open.work)}</dd>` : ''}</dl><button class="btn" data-go="back">Back from repair</button></div>`
+      : (i.out_for_repair ? `<div class="sum" style="border-left:4px solid var(--red)"><b>Out for repair${repairAt(i) ? ' with ' + esc(repairAt(i)) : ''}</b><button class="btn" style="margin-top:10px" data-go="back">Back from repair</button></div>` : '') + (ON_HAND.includes(i.status) ? `<div class="btns"><button class="btn alt" data-go="move">Move</button><button class="btn alt" data-go="send">Send for repair</button></div>` : '')}
     <div class="btns"><button class="btn alt" data-go="edit">Edit</button>${['in_stock', 'on_hold'].includes(i.status) ? `<button class="btn" data-go="sold">Mark sold</button>` : '<span></span>'}</div>
     <h2>Purchase receipt</h2>${rcpts.length ? `<div class="rcpts">${rcpts.map((p, k) => p.endsWith('.pdf') ? `<a class="btn alt" href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener">📄 Purchase receipt ${rcpts.length > 1 ? k + 1 : ''} (PDF)</a>` : `<a href="${esc(S.urls[p] || '#')}" target="_blank" rel="noopener"><img src="${esc(S.urls[p] || '')}" alt="Purchase receipt ${k + 1} for ${esc(i.tag_no)}"></a>`).join('')}</div><p class="rs">Tap a receipt to see it full size.</p>` : '<p class="rs">No receipt yet.</p>'}
     <label class="btn alt" style="display:grid;place-items:center;margin-top:8px" for="addRcpt">🧾 ${rcpts.length ? 'Add another purchase receipt' : 'Add purchase receipt'}<input id="addRcpt" type="file" accept="image/*,application/pdf" hidden></label>
@@ -397,13 +397,16 @@ const V = {
     <button class="btn" id="doSend">Send for repair</button>`;
   },
   back() {
-    const i = itemById(S.item), r = S.openRepair; if (!r) return go('item');
+    const i = itemById(S.item), r = S.openRepair; if (!r && !i.out_for_repair) return go('item');
+    // Items marked out for repair in her old workbook have no repair record, so who has it is a best guess and there is no estimate.
+    const who = r ? r.repairer : repairAt(i), est = r?.estimate;
     const pl = S.places.filter(p => p.kind === 'place' && p.active && p.name !== STEVES);
-    return `<div class="rs">${esc(i.tag_no)} · back from ${esc(r.repairer)}</div>
-    <div class="two"><div class="field"><label for="bc">Final repair cost $</label><input id="bc" inputmode="decimal" value="${r.estimate ?? ''}"></div><div class="field"><label for="bd">Date back</label><input id="bd" type="date" value="${today()}"></div></div>
-    <div class="field"><label for="bw">Where it goes now</label><select id="bw">${pl.map(p => `<option>${esc(p.name)}</option>`).join('')}</select></div>
-    <div class="sum"><dl class="kv"><dt>Repair so far</dt><dd>${money(i.repair_cost)}</dd><dt>This repair</dt><dd id="bthis">${money(num(r.estimate))}</dd><dt class="total">All-in cost after</dt><dd class="total" id="ball">${money(num(i.all_in_cost) + num(r.estimate))}</dd></dl></div>
-    <button class="btn" id="doBack">Mark repaired</button>`;
+    return `<div class="rs">${esc(i.tag_no)} · back from ${who ? esc(who) : 'repair'}</div>
+    <div class="two"><div class="field"><label for="bc">Final repair cost $</label><input id="bc" inputmode="decimal" value="${est ?? ''}"></div>${r ? `<div class="field"><label for="bd">Date back</label><input id="bd" type="date" value="${today()}"></div>` : ''}</div>
+    ${r ? '' : `<p class="rs">${num(i.repair_cost) > 0 ? `${money(i.repair_cost)} of repair cost is already on this item. Leave the cost blank if that covers it.` : 'Leave the cost blank if there is nothing to add.'}</p>`}
+    <div class="field"><label for="bw">Where it goes now</label><select id="bw">${pl.map(p => `<option ${p.name === i.location ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+    <div class="sum"><dl class="kv"><dt>Repair so far</dt><dd>${money(i.repair_cost)}</dd><dt>This repair</dt><dd id="bthis">${money(num(est))}</dd><dt class="total">All-in cost after</dt><dd class="total" id="ball">${money(num(i.all_in_cost) + num(est))}</dd></dl></div>
+    <button class="btn" id="doBack">Back from repair</button>`;
   },
   canva() {
     const size = TAG_SIZES[localStorage.getItem('tagSize') || '4x3'], pick = canvaItems();
@@ -686,9 +689,9 @@ const after = {
     document.getElementById('bc').oninput = () => { const c = num(val('bc')); document.getElementById('bthis').textContent = money(c); document.getElementById('ball').textContent = money(num(i.all_in_cost) + c); };
     document.getElementById('doBack').onclick = busy(async () => {
       const c = num(val('bc')), to = val('bw');
-      await must(sb.from('repairs').update({ returned_date: val('bd') || today(), final_cost: c }).eq('id', r.id));
+      if (r) await must(sb.from('repairs').update({ returned_date: val('bd') || today(), final_cost: c }).eq('id', r.id));
       await must(sb.from('items').update({ repair_cost: num(i.repair_cost) + c, out_for_repair: false, location: to }).eq('id', i.id));
-      await refreshItem(i.id); toast('Marked repaired.'); snark('repair'); go('item');
+      await refreshItem(i.id); toast('Back from repair.'); snark('repair'); go('item');
     });
   },
   item() {
